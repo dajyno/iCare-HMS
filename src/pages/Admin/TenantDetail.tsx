@@ -33,6 +33,35 @@ const MiniMetricCard: React.FC<{ icon: React.ElementType; label: string; value: 
   </div>
 );
 
+const SectionCard: React.FC<{
+  icon: React.ElementType;
+  title: string;
+  description: string;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}> = ({ icon: Icon, title, description, open, onToggle, children }) => (
+  <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+    <button
+      type="button"
+      onClick={onToggle}
+      className="w-full flex items-start justify-between gap-4 px-5 py-4 text-left hover:bg-slate-50 transition-colors"
+    >
+      <div className="flex items-start gap-3">
+        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-100">
+          <Icon className="w-4 h-4" />
+        </div>
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
+          <p className="text-xs text-slate-500 mt-0.5">{description}</p>
+        </div>
+      </div>
+      <ChevronDown className={`w-4 h-4 text-slate-400 mt-2 shrink-0 transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
+    </button>
+    {open && <div className="px-5 py-5 border-t border-slate-100">{children}</div>}
+  </div>
+);
+
 const TenantDetail: React.FC = () => {
   const { tenantId } = useParams<{ tenantId: string }>();
   const navigate = useNavigate();
@@ -67,8 +96,10 @@ const TenantDetail: React.FC = () => {
   const [passwordError, setPasswordError] = useState("");
   const [passwordSuccess, setPasswordSuccess] = useState("");
 
-  const [controlsOpen, setControlsOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(true);
   const [identityOpen, setIdentityOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const [metricsOpen, setMetricsOpen] = useState(true);
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState("");
@@ -702,54 +733,60 @@ const TenantDetail: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Master Header */}
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" size="icon" onClick={() => navigate("/admin/tenants")} className="text-slate-400 hover:text-slate-700">
-          <ArrowLeft className="w-5 h-5" />
-        </Button>
-        <div className="flex-1">
-          <div className="flex items-center gap-3">
-            <h1 className="text-xl font-bold text-slate-900">{tenant.hospitalName}</h1>
-            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${statusBadge(tenant.status)}`}>
+      {/* Page Header */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => navigate("/admin/tenants")}
+            className="h-8 px-2 -ml-2 text-slate-500 hover:text-slate-900"
+          >
+            <ArrowLeft className="w-4 h-4 mr-1.5" />
+            Hospital Accounts
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="border-blue-200 text-blue-700 hover:bg-blue-50 hover:text-blue-800"
+            onClick={handleOpenDashboard}
+          >
+            <ExternalLink className="w-4 h-4 mr-1.5" />
+            Open Hospital Dashboard
+          </Button>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">{tenant.hospitalName}</h1>
+            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${statusBadge(tenant.status)}`}>
               {tenant.status}
             </span>
             <Badge variant="outline" className="text-blue-600 border-blue-300 bg-blue-50">
               {tenant.tier}
             </Badge>
           </div>
-          <p className="text-xs text-slate-500 mt-1">
-            <span className="font-mono">{tenant.urlSlug}</span>
-            <span className="mx-2">·</span>
-            ID: {tenant.tenantId}
-            <span className="mx-2">·</span>
-            Created: {new Date(tenant.createdAt).toLocaleDateString()}
+          <p className="text-sm text-slate-500">
+            <span className="font-mono text-slate-600">{tenant.urlSlug}</span>
+            <span className="mx-2 text-slate-300">·</span>
+            <span>ID: {tenant.tenantId}</span>
+            <span className="mx-2 text-slate-300">·</span>
+            <span>Created: {new Date(tenant.createdAt).toLocaleDateString()}</span>
           </p>
         </div>
-      </div>
-
-      {/* Quick link */}
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-xs text-blue-600 hover:text-blue-700"
-          onClick={handleOpenDashboard}
-        >
-          <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
-          Open Hospital Dashboard
-        </Button>
       </div>
 
       {/* 2-Column Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         {/* Left Column — Configuration */}
         <div className="lg:col-span-2 space-y-6">
-          {/* Section: Admin Management */}
-          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <Mail className="w-4 h-4 text-blue-600" />
-            Admin Management
-          </h2>
-          <div className="bg-white border border-slate-100 rounded-xl p-5">
+          <SectionCard
+            icon={Mail}
+            title="Admin Management"
+            description="Manage the administrator email and password for this hospital."
+            open={adminOpen}
+            onToggle={() => setAdminOpen((v) => !v)}
+          >
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
               <div className="space-y-1.5">
                 <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Admin Email</Label>
@@ -766,126 +803,121 @@ const TenantDetail: React.FC = () => {
                 {savingEmail ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                 {emailSaved ? "Saved" : "Save"}
               </Button>
-              <Button onClick={() => setShowResetModal(true)} variant="outline" className="border-slate-300 text-slate-600 hover:text-slate-700 text-sm h-10">
+              <Button onClick={() => setShowResetModal(true)} variant="outline" className="border-slate-300 text-slate-600 hover:text-slate-800 hover:bg-slate-50 text-sm h-10">
                 <Key className="w-3.5 h-3.5 mr-1.5" />
                 Reset Password
               </Button>
             </div>
-          </div>
+          </SectionCard>
 
-          {/* Section: Hospital Identity */}
-          <div className="bg-white border border-slate-100 rounded-xl">
-            <button
-              onClick={() => setIdentityOpen(!identityOpen)}
-              className="w-full flex items-center justify-between p-5 cursor-pointer hover:bg-slate-50 transition-colors"
-            >
-              <span className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-blue-600" />
-                Hospital Identity
-              </span>
-              <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${identityOpen ? "rotate-180" : ""}`} />
-            </button>
-            {identityOpen && (
-              <div className="px-5 pb-5 pt-0 border-t border-slate-100">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end pt-4">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Hospital Name</Label>
-                    <Input
-                      value={editHospitalName}
-                      onChange={(e) => { setEditHospitalName(e.target.value); setIdentitySuccess(""); }}
-                      className="bg-white border-slate-300 text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">URL Slug</Label>
-                    <Input
-                      value={editUrlSlug}
-                      onChange={(e) => { setEditUrlSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "")); setIdentitySuccess(""); }}
-                      placeholder="my-hospital"
-                      className="bg-white border-slate-300 text-slate-900 font-mono focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-                    />
-                  </div>
-                  <Button onClick={handleSaveIdentity} disabled={savingIdentity} className="text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 text-sm h-10">
-                    {savingIdentity ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                    {identitySuccess || "Save"}
-                  </Button>
-                </div>
-                {identityError && (
-                  <div className="mt-3 bg-red-50 border border-red-200 text-red-700 text-xs font-medium px-3 py-2 rounded-lg flex items-center gap-2">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    {identityError}
-                  </div>
-                )}
-                {identitySuccess && (
-                  <div className="mt-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium px-3 py-2 rounded-lg flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    {identitySuccess}
-                  </div>
-                )}
+          <SectionCard
+            icon={Building2}
+            title="Hospital Identity"
+            description="Public name and workspace URL slug used by this hospital."
+            open={identityOpen}
+            onToggle={() => setIdentityOpen((v) => !v)}
+          >
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Hospital Name</Label>
+                <Input
+                  value={editHospitalName}
+                  onChange={(e) => { setEditHospitalName(e.target.value); setIdentitySuccess(""); }}
+                  className="bg-white border-slate-300 text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">URL Slug</Label>
+                <Input
+                  value={editUrlSlug}
+                  onChange={(e) => { setEditUrlSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "")); setIdentitySuccess(""); }}
+                  placeholder="my-hospital"
+                  className="bg-white border-slate-300 text-slate-900 font-mono focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                />
+              </div>
+              <Button onClick={handleSaveIdentity} disabled={savingIdentity} className="bg-blue-600 hover:bg-blue-700 shadow-[0_0_12px_rgba(37,99,235,0.15)] text-sm h-10 text-white">
+                {savingIdentity ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                {identitySuccess || "Save"}
+              </Button>
+            </div>
+            {identityError && (
+              <div className="mt-4 bg-red-50 border border-red-200 text-red-700 text-xs font-medium px-3 py-2 rounded-lg flex items-center gap-2">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                {identityError}
               </div>
             )}
-          </div>
+            {identitySuccess && (
+              <div className="mt-4 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium px-3 py-2 rounded-lg flex items-center gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                {identitySuccess}
+              </div>
+            )}
+          </SectionCard>
 
-          {/* Section: Hospital Controls */}
-          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <Settings className="w-4 h-4 text-blue-600" />
-            Hospital Controls
-          </h2>
-          <div className="bg-white border border-slate-100 rounded-xl">
-            <button
-              onClick={() => setControlsOpen(!controlsOpen)}
-              className="w-full flex items-center justify-between p-5 cursor-pointer hover:bg-slate-50 transition-colors"
-            >
-              <span className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                Actions
-              </span>
-              <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${controlsOpen ? "rotate-180" : ""}`} />
-            </button>
-            {controlsOpen && (
-              <div className="px-5 pb-5 pt-0 border-t border-slate-100">
-                <div className="flex flex-wrap items-center gap-3 pt-4">
-                  <Button onClick={openEditLimits} className="text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 text-sm shadow-none">
+          <SectionCard
+            icon={Settings}
+            title="Hospital Controls"
+            description="Manage plan limits, features, account status, and access."
+            open={controlsOpen}
+            onToggle={() => setControlsOpen((v) => !v)}
+          >
+            <div className="space-y-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-3">Configuration</p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button onClick={openEditLimits} variant="outline" className="border-slate-300 text-slate-700 hover:bg-slate-50 text-sm shadow-none">
                     Edit Limits
                   </Button>
-                  <Button onClick={openChangePlan} className="text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 text-sm shadow-none">
+                  <Button onClick={openChangePlan} variant="outline" className="border-slate-300 text-slate-700 hover:bg-slate-50 text-sm shadow-none">
                     Change Plan
                   </Button>
+                  <Button onClick={openAddFeatures} variant="outline" className="border-slate-300 text-slate-700 hover:bg-slate-50 text-sm shadow-none">
+                    Add Features
+                  </Button>
+                </div>
+              </div>
+              <div className="border-t border-slate-100 pt-4">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-3">Account status</p>
+                <div className="flex flex-wrap items-center gap-3">
                   {tenant.status === "Active" ? (
-                    <Button onClick={() => handleStatusAction("Suspended")} className="text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 text-sm shadow-none">
+                    <Button onClick={() => handleStatusAction("Suspended")} variant="outline" className="border-amber-200 text-amber-700 hover:bg-amber-50 text-sm shadow-none">
                       Suspend Account
                     </Button>
                   ) : (
-                    <Button onClick={() => handleStatusAction("Active")} className="text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 text-sm shadow-none">
+                    <Button onClick={() => handleStatusAction("Active")} variant="outline" className="border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-sm shadow-none">
                       Reactivate Account
                     </Button>
                   )}
-                  <Button onClick={openAddFeatures} className="text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 text-sm shadow-none">
-                    Add Features
-                  </Button>
                   <Button onClick={() => setShowDeleteModal(true)} className="bg-red-600 hover:bg-red-700 text-white text-sm shadow-[0_0_12px_rgba(239,68,68,0.2)]">
                     <Trash2 className="w-3.5 h-3.5 mr-1.5" />
                     Delete Account
                   </Button>
                 </div>
               </div>
-            )}
-          </div>
+            </div>
+          </SectionCard>
         </div>
 
         {/* Right Column — Metrics Overview */}
-        <div className="lg:col-span-1 space-y-4">
-          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-blue-600" />
-            Hospital Metrics
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <MiniMetricCard icon={Users} label="System Users" value={String(usersCount)} />
-            <MiniMetricCard icon={Stethoscope} label="Doctors" value={String(doctorsCount)} />
-            <MiniMetricCard icon={UserRound} label="Patients" value={String(patientsCount)} />
-            <MiniMetricCard icon={BedDouble} label="Beds" value={String(bedsCount)} />
-          </div>
-          <MiniMetricCard icon={TrendingUp} label="Monthly Contribution" value={`${CURRENCY}${mrr.toLocaleString()}`} />
-          <MiniMetricCard icon={DollarSign} label="Annual Contribution" value={`${CURRENCY}${(mrr * 12).toLocaleString()}`} />
+        <div className="lg:col-span-1">
+          <SectionCard
+            icon={TrendingUp}
+            title="Hospital Metrics"
+            description="Live usage and contribution summary."
+            open={metricsOpen}
+            onToggle={() => setMetricsOpen((v) => !v)}
+          >
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <MiniMetricCard icon={Users} label="System Users" value={String(usersCount)} />
+                <MiniMetricCard icon={Stethoscope} label="Doctors" value={String(doctorsCount)} />
+                <MiniMetricCard icon={UserRound} label="Patients" value={String(patientsCount)} />
+                <MiniMetricCard icon={BedDouble} label="Beds" value={String(bedsCount)} />
+              </div>
+              <MiniMetricCard icon={TrendingUp} label="Monthly Contribution" value={`${CURRENCY}${mrr.toLocaleString()}`} />
+              <MiniMetricCard icon={DollarSign} label="Annual Contribution" value={`${CURRENCY}${(mrr * 12).toLocaleString()}`} />
+            </div>
+          </SectionCard>
         </div>
       </div>
 

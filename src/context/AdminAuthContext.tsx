@@ -51,11 +51,15 @@ export const AdminAuthProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (!response.ok) {
       let message = "Login failed";
       try {
-        const err = await response.json();
-        message = err.error || message;
-      } catch {
         const text = await response.text();
-        message = text || message;
+        try {
+          const err = JSON.parse(text);
+          message = err.error || message;
+        } catch {
+          message = text || message;
+        }
+      } catch {
+        // ignore read errors
       }
       throw new Error(message);
     }
