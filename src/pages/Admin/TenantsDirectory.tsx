@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { adminSupabase } from "../../lib/adminSupabase";
-import { toCamel } from "../../lib/supabase";
+import { toCamel, setCurrentTenantId } from "../../lib/supabase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -42,6 +42,8 @@ const TenantsDirectory: React.FC = () => {
 
   const fetchTenants = async () => {
     setLoading(true);
+    // Admin directory is global — clear any stale tenant context before querying.
+    setCurrentTenantId(null);
     const { data } = await adminSupabase.from("tenants").select("*").order("created_at", { ascending: false });
     if (data) setTenants(data.map((d: any) => toCamel(d) as Tenant));
     setLoading(false);
