@@ -44,11 +44,13 @@ function formatMessageTime(value?: string | null) {
   return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-function conversationTitle(item: ConversationListItem) {
+function conversationTitle(item?: ConversationListItem | null) {
+  if (!item) return "Conversation";
   return item.otherUser?.fullName || item.conversation.title || "Conversation";
 }
 
-function conversationSubtitle(item: ConversationListItem) {
+function conversationSubtitle(item?: ConversationListItem | null) {
+  if (!item) return "";
   if (item.otherUser?.role) return item.otherUser.role;
   return item.conversation.type === "group" ? "Group" : "Direct message";
 }
@@ -338,15 +340,15 @@ export default function MessagingPage() {
                 </button>
                 <Avatar className="h-9 w-9 border border-slate-200">
                   <AvatarFallback className="bg-slate-100 text-slate-700 text-xs font-semibold">
-                    {initials(conversationTitle(selectedConversation as ConversationListItem))}
+                    {initials(conversationTitle(selectedConversation))}
                   </AvatarFallback>
                 </Avatar>
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900 truncate">
-                    {selectedConversation ? conversationTitle(selectedConversation) : "Conversation"}
+                    {conversationTitle(selectedConversation)}
                   </p>
                   <p className="text-xs text-slate-500 truncate">
-                    {selectedConversation ? conversationSubtitle(selectedConversation) : ""}
+                    {conversationSubtitle(selectedConversation) || "Direct message"}
                   </p>
                 </div>
               </div>
