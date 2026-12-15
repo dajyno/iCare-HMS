@@ -122,7 +122,8 @@ const TenantRouteGuard: React.FC = () => {
       const effectiveRoutes = [...baseRoutes, ...overrides];
       const path = location.pathname;
       const isDashboard = path === `/${hospital_slug}/dashboard`;
-      const allowed = isDashboard || effectiveRoutes.some((route: string) =>
+      const isMessages = path === `/${hospital_slug}/messages` || path.startsWith(`/${hospital_slug}/messages/`);
+      const allowed = isDashboard || isMessages || effectiveRoutes.some((route: string) =>
         path === route || path.startsWith(route + "/") || path.startsWith(`/${hospital_slug}${route}`)
       );
       if (!allowed) {

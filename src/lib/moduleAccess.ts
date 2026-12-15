@@ -63,6 +63,7 @@ const UNGATED_ROUTES = [
   "/dashboard",
   "/settings",
   "/profile",
+  "/messages",
   "/reports",
   "/reports/clinical",
   "/inventory",

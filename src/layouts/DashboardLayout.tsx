@@ -22,6 +22,7 @@ import {
   X,
   Scan,
   Calculator,
+  MessageSquare,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -157,6 +158,7 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
     const all: any[] = [
       { icon: LayoutDashboard, label: "Dashboard", href: p("/dashboard") },
       { icon: Calendar, label: "Appointments", href: p("/appointments") },
+      { icon: MessageSquare, label: "Messages", href: p("/messages") },
       { icon: Users, label: "Patients", children: [
         { label: "All Patients", href: p("/patients") },
         { label: "Individual", href: p("/patients/individual") },
@@ -208,6 +210,7 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
     const routeAllowed = (href: string) => {
       const unprefixed = href.replace(/^\/[^\/]+/, "");
+      if (unprefixed === "/messages" || unprefixed.startsWith("/messages/")) return true;
       return effectiveRoutes.some((r: string) => unprefixed === r || unprefixed.startsWith(r + "/"));
     };
 

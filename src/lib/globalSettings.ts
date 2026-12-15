@@ -27,6 +27,7 @@ const ALL_ROUTES = [
   "/reports/revenue",
   "/reports/revenue-by-service-type",
   "/reports/referrals",
+  "/messages",
   "/settings",
   "/profile",
 ] as const;
@@ -51,33 +52,33 @@ function defaultRbacMatrix(): Record<RoleKey, RolePermissions> {
     Doctor: routeAccess(
       "/dashboard", "/appointments", "/patients", "/consultations",
       "/consultations/vitals", "/laboratory", "/radiology",
-      "/pharmacy/prescriptions", "/billing", "/reports/clinical", "/profile"
+      "/pharmacy/prescriptions", "/billing", "/reports/clinical", "/messages", "/profile"
     ),
     Nurse: routeAccess(
       "/dashboard", "/appointments", "/patients", "/consultations/vitals",
-      "/inpatient", "/profile"
+      "/inpatient", "/messages", "/profile"
     ),
     LabTechnician: routeAccess(
-      "/dashboard", "/laboratory", "/profile"
+      "/dashboard", "/laboratory", "/messages", "/profile"
     ),
     Pharmacist: routeAccess(
       "/dashboard", "/pharmacy/prescriptions", "/pharmacy/inventory",
-      "/pharmacy/analytics", "/profile"
+      "/pharmacy/analytics", "/messages", "/profile"
     ),
     Radiologist: routeAccess(
-      "/dashboard", "/radiology", "/profile"
+      "/dashboard", "/radiology", "/messages", "/profile"
     ),
     Accountant: routeAccess(
-      "/dashboard", "/billing", "/profile",
+      "/dashboard", "/billing", "/messages", "/profile",
       "/accounting", "/accounting/registries", "/accounting/ledger",
       "/accounting/banks", "/accounting/reports"
     ),
     FrontDesk: routeAccess(
-      "/dashboard", "/appointments", "/patients", "/billing", "/profile"
+      "/dashboard", "/appointments", "/patients", "/billing", "/messages", "/profile"
     ),
     Administrator: routeAccess(
       "/dashboard", "/appointments", "/patients", "/staff",
-      "/reports", "/reports/clinical", "/settings", "/profile"
+      "/reports", "/reports/clinical", "/messages", "/settings", "/profile"
     ),
   };
 }
