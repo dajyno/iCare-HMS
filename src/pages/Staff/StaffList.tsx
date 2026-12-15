@@ -24,11 +24,15 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useStaff } from "./StaffContext";
-import { POSITION_FILTERS } from "./data";
+import { POSITION_FILTERS, mapPositionToRole } from "./data";
 import AddStaffModal from "./AddStaffDrawer";
 import StaffUploadModal from "./StaffUploadModal";
 import Pagination from "@/components/ui/pagination";
 import type { StaffRecord } from "./types";
+import { adminSupabase } from "@/src/lib/adminSupabase";
+import { supabase, getCurrentTenantId } from "@/src/lib/supabase";
+import { useCheckSeatLimit } from "@/src/hooks/useSeatLimit";
+import { toast } from "sonner";
 
 const STATUS_STYLES: Record<string, string> = {
   Active: "bg-emerald-100 text-emerald-700 border-emerald-200",
@@ -41,12 +45,15 @@ const columnHelper = createColumnHelper<StaffRecord>();
 export default function StaffList() {
   const navigate = useNavigate();
   const { hospital_slug } = useParams();
-  const { records, loading, page, pageSize, totalCount, setPage, setPageSize } = useStaff();
+  const { records, loading, page, pageSize, totalCount, setPage, setPageSize, updateRecord, refreshRecords } = useStaff();
+  const checkSeatLimit = useCheckSeatLimit();
   const [searchTerm, setSearchTerm] = useState("");
   const [activeFilter, setActiveFilter] = useState<string>("All Staff");
   const [showAddModal, setShowAddModal] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [sorting, setSorting] = useState<SortingState>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkUpdating, setBulkUpdating] = useState(false);
 
   const filteredData = useMemo(() => {
     let list = records;
@@ -70,8 +77,182 @@ export default function StaffList() {
     return list;
   }, [records, activeFilter, searchTerm]);
 
-  const columns = useMemo(
-    () => [
+  const DEFAULT_PASSWORD = "password";
+
+  const enableLoginForStaff = async (staff: StaffRecord) => {
+    if (!staff.email) return { error: "Missing email" };
+    const role = mapPositionToRole(staff.position);
+    const tenantId = getCurrentTenantId();
+
+    let authUserId = staff.authUserId;
+    if (!authUserId) {
+      const { data: created, error: createError } = await adminSupabase.auth.admin.createUser({
+        email: staff.email,
+        password: DEFAULT_PASSWORD,
+        email_confirm: true,
+        user_metadata: { full_name: staff.name, role },
+      });
+      if (createError) {
+        const msg = (typeof createError === "string" ? createError : (createError as any).message || "").toLowerCase();
+        if (msg.includes("already registered") || msg.includes("already exists")) {
+          const { data: existingUsers } = await adminSupabase.auth.admin.listUsers();
+          const existing = (((existingUsers as any)?.users) || []).find((u: any) => (u.email || "").toLowerCase() === staff.email.toLowerCase());
+          if (existing?.id) {
+            authUserId = existing.id;
+            await adminSupabase.auth.admin.updateUserById(existing.id, {
+              password: DEFAULT_PASSWORD,
+              user_metadata: { full_name: staff.name, role },
+            });
+          } else {
+            return { error: "Account exists but could not be linked" };
+          }
+        } else {
+          return { error: typeof createError === "string" ? createError : (createError as any).message || "Failed to create auth user" };
+        }
+      } else {
+        authUserId = (created as any)?.user?.id;
+      }
+    } else {
+      await adminSupabase.auth.admin.updateUserById(authUserId, {
+        password: DEFAULT_PASSWORD,
+        user_metadata: { full_name: staff.name, role },
+      });
+    }
+
+    if (authUserId && tenantId) {
+      await adminSupabase.from("users").update({ tenant_id: tenantId, role, full_name: staff.name }).eq("id", authUserId);
+    } else if (authUserId) {
+      await adminSupabase.from("users").update({ role, full_name: staff.name }).eq("id", authUserId);
+    }
+
+    const update = await updateRecord(staff.staff_id, {
+      canLogin: true,
+      password: DEFAULT_PASSWORD,
+      ...(authUserId ? { authUserId } : {}),
+    } as any);
+    if ((update as any)?.error) return { error: (update as any).error };
+    return {};
+  };
+
+  const disableLoginForStaff = async (staff: StaffRecord) => {
+    const update = await updateRecord(staff.staff_id, { canLogin: false, password: "" });
+    if ((update as any)?.error) return { error: (update as any).error };
+    return {};
+  };
+
+  const toggleLogin = async (staff: StaffRecord) => {
+    if (bulkUpdating) return;
+    try {
+      setBulkUpdating(true);
+      if (staff.canLogin) {
+        const res = await disableLoginForStaff(staff);
+        if (res.error) toast.error(`${staff.name}: ${res.error}`);
+        else toast.success(`Login disabled for ${staff.name}`);
+      } else {
+        const seat = await checkSeatLimit();
+        if (!seat.allowed) {
+          toast.error("Staff seat limit reached. Cannot enable login.");
+          return;
+        }
+        const res = await enableLoginForStaff(staff);
+        if (res.error) toast.error(`${staff.name}: ${res.error}`);
+        else toast.success(`Login enabled for ${staff.name} (password: ${DEFAULT_PASSWORD})`);
+      }
+    } finally {
+      setBulkUpdating(false);
+    }
+  };
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allVisibleSelected = filteredData.length > 0 && filteredData.every((r) => selectedIds.has(r.staff_id));
+  const someVisibleSelected = filteredData.some((r) => selectedIds.has(r.staff_id));
+
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        filteredData.forEach((r) => next.delete(r.staff_id));
+      } else {
+        filteredData.forEach((r) => next.add(r.staff_id));
+      }
+      return next;
+    });
+  };
+
+  const bulkSetLogin = async (enable: boolean) => {
+    const targets = filteredData.filter((r) => selectedIds.has(r.staff_id));
+    if (targets.length === 0) {
+      toast.error("Select at least one staff member.");
+      return;
+    }
+    setBulkUpdating(true);
+    try {
+      let seatsRemaining = Number.POSITIVE_INFINITY;
+      if (enable) {
+        const seat = await checkSeatLimit();
+        seatsRemaining = seat.total > 0 ? Math.max(0, seat.total - seat.used) : Number.POSITIVE_INFINITY;
+      }
+
+      let ok = 0;
+      let skipped = 0;
+      for (const staff of targets) {
+        if (enable) {
+          if (staff.canLogin) { skipped++; continue; }
+          if (!staff.email) { skipped++; continue; }
+          if (seatsRemaining <= 0) { skipped++; continue; }
+          const res = await enableLoginForStaff(staff);
+          if (res.error) skipped++; else { ok++; seatsRemaining -= 1; }
+        } else {
+          if (!staff.canLogin) { skipped++; continue; }
+          const res = await disableLoginForStaff(staff);
+          if (res.error) skipped++; else ok++;
+        }
+      }
+
+      await refreshRecords();
+      toast.success(`${enable ? "Enabled" : "Disabled"} login for ${ok} staff${ok === 1 ? "" : "s"}${skipped ? ` (${skipped} skipped)` : ""}.`);
+      setSelectedIds(new Set());
+    } finally {
+      setBulkUpdating(false);
+    }
+  };
+
+  const columns = [
+      columnHelper.display({
+        id: "select",
+        header: () => (
+          <input
+            type="checkbox"
+            checked={allVisibleSelected}
+            ref={(el) => { if (el) el.indeterminate = someVisibleSelected && !allVisibleSelected; }}
+            onChange={toggleSelectAllVisible}
+            onClick={(e) => e.stopPropagation()}
+            className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+            aria-label="Select all staff"
+          />
+        ),
+        cell: (info) => {
+          const id = info.row.original.staff_id;
+          return (
+            <input
+              type="checkbox"
+              checked={selectedIds.has(id)}
+              onChange={() => toggleSelected(id)}
+              onClick={(e) => e.stopPropagation()}
+              className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+              aria-label={`Select ${info.row.original.name}`}
+            />
+          );
+        },
+      }),
       columnHelper.accessor("staff_id", {
         header: ({ column }) => (
           <button
@@ -143,9 +324,44 @@ export default function StaffList() {
           </Badge>
         ),
       }),
-    ],
-    []
-  );
+      columnHelper.accessor("canLogin", {
+        header: () => (
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Login Access
+          </span>
+        ),
+        cell: (info) => {
+          const staff = info.row.original;
+          const enabled = !!info.getValue();
+          return (
+            <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => void toggleLogin(staff)}
+                disabled={bulkUpdating}
+                className={cn(
+                  "relative w-10 h-5 rounded-full transition-colors disabled:opacity-50",
+                  enabled ? "bg-sky-600" : "bg-slate-300"
+                )}
+                aria-pressed={enabled}
+                aria-label={`Toggle login for ${staff.name}`}
+                title={enabled ? "Disable login" : "Enable login (default password: password)"}
+              >
+                <span
+                  className={cn(
+                    "absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow-sm transition-transform",
+                    enabled && "translate-x-5"
+                  )}
+                />
+              </button>
+              <span className={cn("text-xs", enabled ? "text-sky-700 font-medium" : "text-slate-400")}>
+                {enabled ? "On" : "Off"}
+              </span>
+            </div>
+          );
+        },
+      }),
+    ];
 
   const table = useReactTable({
     data: filteredData,
@@ -220,6 +436,43 @@ export default function StaffList() {
               </button>
             ))}
           </div>
+
+          {selectedIds.size > 0 && (
+            <div className="px-4 py-2.5 border-b border-slate-100 bg-sky-50/50 flex flex-wrap items-center gap-2 justify-between">
+              <p className="text-sm text-slate-700">
+                <span className="font-semibold">{selectedIds.size}</span> staff selected
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={bulkUpdating}
+                  onClick={() => void bulkSetLogin(true)}
+                  className="h-8"
+                >
+                  Enable Login
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={bulkUpdating}
+                  onClick={() => void bulkSetLogin(false)}
+                  className="h-8"
+                >
+                  Disable Login
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={bulkUpdating}
+                  onClick={() => setSelectedIds(new Set())}
+                  className="h-8 text-slate-500"
+                >
+                  Clear
+                </Button>
+              </div>
+            </div>
+          )}
 
           {/* Table */}
           {loading && records.length === 0 ? (
