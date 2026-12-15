@@ -20,6 +20,7 @@ import {
   ArrowRight,
   AlertCircle,
   MapPin,
+  MessageSquare,
 } from "lucide-react";
 import type { WardConfig } from "@/src/pages/Inpatient/inpatientTypes";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -356,6 +357,7 @@ const Overview = () => {
     { icon: CreditCard, label: "Billing", metric: `₦${(stats?.dailyRevenue ?? 0).toLocaleString()} total`, href: "/billing", color: "text-indigo-600", bg: "bg-indigo-50" },
     { icon: Calculator, label: "Accounting", metric: `${stats?.outstandingClaims} unpaid`, href: "/accounting", color: "text-teal-600", bg: "bg-teal-50" },
     { icon: UserPlus, label: "Staff", metric: `${stats?.activeStaff} registered`, href: "/staff", color: "text-orange-600", bg: "bg-orange-50" },
+    { icon: MessageSquare, label: "Messages", metric: "Team inbox", href: "/messages", color: "text-sky-600", bg: "bg-sky-50" },
     { icon: BarChart3, label: "Reports", metric: "Analytics & KPIs", href: "/reports", color: "text-slate-600", bg: "bg-slate-100" },
   ];
 
