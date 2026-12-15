@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { useAdminAuth } from "../context/AdminAuthContext";
+import { setCurrentTenantId } from "../lib/supabase";
 import {
   LayoutDashboard,
   Building2,
@@ -35,6 +36,11 @@ const AdminLayout: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Admin routes are platform-global; never inherit a hospital tenant context.
+  useEffect(() => {
+    setCurrentTenantId(null);
+  }, []);
 
   const isActive = (href: string) =>
     href === "/admin" ? location.pathname === "/admin" : location.pathname.startsWith(href);

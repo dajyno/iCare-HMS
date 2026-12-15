@@ -45,6 +45,41 @@ async function startServer() {
     ? createClient(supabaseUrl, serviceRoleKey)
     : null;
 
+  // ── Admin Login (local dev; mirrors api/admin-login.ts) ──
+
+  app.post("/api/admin-login", async (req: any, res: any) => {
+    res.setHeader("Content-Type", "application/json");
+    try {
+      const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+      const serviceKey = process.env.VITE_SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_KEY;
+
+      if (!supabaseUrl || !serviceKey) {
+        return res.status(500).json({ error: "Server misconfiguration: missing Supabase credentials" });
+      }
+      if (!supabaseAdmin) {
+        return res.status(500).json({ error: "Supabase admin client not configured — missing service key" });
+      }
+
+      const { email, password } = req.body || {};
+      if (!email || !password) {
+        return res.status(400).json({ error: "Email and password are required" });
+      }
+
+      const { data, error } = await supabaseAdmin.rpc("admin_login", {
+        p_email: email,
+        p_password: password,
+      });
+
+      if (error) return res.status(400).json({ error: error.message });
+      if (!data?.success) return res.status(401).json({ error: data?.error || "Invalid credentials" });
+
+      return res.json(data);
+    } catch (err: any) {
+      console.error("Admin login error:", err);
+      return res.status(500).json({ error: err.message || "Internal server error" });
+    }
+  });
+
   // ── Supabase Admin Proxy (authenticated, no role gating) ──
 
   app.post("/api/supabase-proxy", async (req, res) => {

@@ -11,9 +11,10 @@ interface StaffContextType {
   totalCount: number;
   setPage: (page: number) => void;
   setPageSize: (size: number) => void;
-  addRecord: (record: StaffRecord) => Promise<void>;
+  addRecord: (record: StaffRecord) => Promise<{ error?: any }>;
   updateRecord: (staffId: string, updates: Partial<StaffRecord>) => Promise<{ error?: any }>;
   deleteRecord: (staffId: string) => Promise<void>;
+  refreshRecords: () => Promise<void>;
 }
 
 const StaffContext = createContext<StaffContextType | null>(null);
@@ -70,36 +71,39 @@ export function StaffProvider({ children }: { children: ReactNode }) {
     setPage(1);
   }, [user?.id]);
 
-  useEffect(() => {
+  const fetchRecords = async () => {
     if (!user) return;
     setLoading(true);
-
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
+    const [countResult, dataResult]: any = await Promise.all([
+      staffTable().select("*", { count: "exact", head: true }),
+      staffTable().select("*").order("created_at", { ascending: false }).range(from, to),
+    ]);
+    if (!dataResult.error && dataResult.data) {
+      setRecords(dataResult.data.map(dbToStaffRecord));
+    }
+    setTotalCount(countResult.count ?? 0);
+    setLoading(false);
+  };
 
-    Promise.all([
-      staffTable()
-        .select("*", { count: "exact", head: true }),
-      staffTable()
-        .select("*")
-        .order("created_at", { ascending: false })
-        .range(from, to),
-    ]).then(([countResult, dataResult]: any) => {
-      if (!dataResult.error && dataResult.data) {
-        setRecords(dataResult.data.map(dbToStaffRecord));
-      }
-      setTotalCount(countResult.count ?? 0);
-      setLoading(false);
-    });
+  useEffect(() => {
+    void fetchRecords();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, page, pageSize]);
+
+  const refreshRecords = async () => {
+    await fetchRecords();
+  };
 
   const addRecord = async (record: StaffRecord) => {
     const { error } = await staffTable().insert(staffToDb(record));
     if (error) {
       console.error("Failed to add staff record:", error);
-      return;
+      return { error: error.message || "Failed to add staff record" };
     }
     setRecords((prev) => [...prev, record]);
+    return {};
   };
 
   const updateRecord = async (staffId: string, updates: Partial<StaffRecord>) => {
@@ -142,6 +146,7 @@ export function StaffProvider({ children }: { children: ReactNode }) {
           addRecord,
           updateRecord,
           deleteRecord,
+          refreshRecords,
         }}
       >
       {children}

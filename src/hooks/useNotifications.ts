@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase, toCamel } from "@/src/lib/supabase";
 import { adminSupabase } from "@/src/lib/adminSupabase";
 import { useAuth } from "@/src/context/AuthContext";
@@ -7,6 +7,42 @@ import { toast } from "sonner";
 import type { AppNotification } from "@/src/lib/types";
 
 const POLL_INTERVAL = 5 * 60 * 1000;
+const FAST_POLL_INTERVAL = 20 * 1000;
+
+function playNotificationChime() {
+  if (typeof window === "undefined") return;
+  const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+  if (!AudioCtx) return;
+  try {
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const gain = ctx.createGain();
+    gain.connect(ctx.destination);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.08, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = "sine";
+    osc1.frequency.setValueAtTime(880, now);
+    osc1.connect(gain);
+    osc1.start(now);
+    osc1.stop(now + 0.18);
+
+    const osc2 = ctx.createOscillator();
+    osc2.type = "sine";
+    osc2.frequency.setValueAtTime(1318.5, now + 0.12);
+    osc2.connect(gain);
+    osc2.start(now + 0.12);
+    osc2.stop(now + 0.45);
+
+    osc2.onended = () => {
+      void ctx.close().catch(() => {});
+    };
+  } catch {
+    // Ignore audio errors (autoplay restrictions, unsupported API, etc.)
+  }
+}
 
 export function useNotifications(active = false) {
   const { user } = useAuth();
@@ -14,6 +50,8 @@ export function useNotifications(active = false) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const prevUnreadRef = useRef<number | null>(null);
+  const initializedRef = useRef(false);
 
   const fetchUnreadCount = useCallback(async () => {
     if (!user) return;
@@ -27,6 +65,26 @@ export function useNotifications(active = false) {
       setUnreadCount(count || 0);
     }
   }, [user]);
+
+  useEffect(() => {
+    if (!user) {
+      prevUnreadRef.current = null;
+      initializedRef.current = false;
+      return;
+    }
+    if (!initializedRef.current) {
+      // First observed value after load establishes baseline (no chime on initial load).
+      if (!loading) {
+        prevUnreadRef.current = unreadCount;
+        initializedRef.current = true;
+      }
+      return;
+    }
+    if (prevUnreadRef.current !== null && unreadCount > prevUnreadRef.current) {
+      playNotificationChime();
+    }
+    prevUnreadRef.current = unreadCount;
+  }, [unreadCount, loading, user]);
 
   const fetchNotifications = useCallback(async () => {
     if (!user) return;
@@ -180,7 +238,7 @@ export function useNotifications(active = false) {
 
     if (!active) {
       fetchUnreadCount();
-      const interval = setInterval(fetchUnreadCount, POLL_INTERVAL);
+      const interval = setInterval(fetchUnreadCount, FAST_POLL_INTERVAL);
       return () => clearInterval(interval);
     }
 
@@ -189,13 +247,18 @@ export function useNotifications(active = false) {
     checkPendingTransactions();
     checkLowStock();
 
-    const interval = setInterval(() => {
+    const fastInterval = setInterval(() => {
       fetchNotifications();
+    }, FAST_POLL_INTERVAL);
+    const slowInterval = setInterval(() => {
       checkPendingTransactions();
       checkLowStock();
     }, POLL_INTERVAL);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(fastInterval);
+      clearInterval(slowInterval);
+    };
   }, [user, active, fetchUnreadCount, fetchNotifications, checkPendingTransactions, checkLowStock]);
 
   return { notifications, unreadCount, loading, markAsRead, markAllAsRead, refresh: fetchNotifications };

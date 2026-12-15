@@ -40,7 +40,8 @@ async function proxyFetch(body: any): Promise<{ data: any; error: any; count?: n
 }
 
 // Tables that should NOT receive automatic tenant filtering
-const SKIP_TENANT_TABLES = new Set<string>(["users"]);
+// (platform-global tables must not be scoped by a stale tenant context).
+const SKIP_TENANT_TABLES = new Set<string>(["users", "tenants", "subscription_plans"]);
 
 // ─────────────────────────────────────────────
 // QueryBuilder — chainable, thenable, mimics Supabase query builder
