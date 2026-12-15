@@ -166,7 +166,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     if (error?.message?.includes("Invalid login credentials")) {
-      let account = { ...DEFAULT_ACCOUNTS, ...getCustomAccounts() }[email.toLowerCase()];
+      const knownAccount = { ...DEFAULT_ACCOUNTS, ...getCustomAccounts() }[email.toLowerCase()];
+      let account = knownAccount;
 
       if (!account) {
         try {
@@ -189,9 +190,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (!account) {
-        throw new Error("Account not found. Please contact your system administrator.");
+        throw new Error("No account found for this email. Please check the email or contact your administrator.");
       }
 
+      // Auto-provision only known/default/staff-matched accounts that don't exist in Supabase Auth yet.
       const { error: signUpError, data: signUpData } = await supabase.auth.signUp({
         email,
         password,
@@ -201,10 +203,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       if (signUpError) {
-        throw new Error(
-          `Auto-provisioning failed: ${signUpError.message}. ` +
-          `Please ensure "Confirm email" is disabled in your Supabase Authentication settings.`
-        );
+        const msg = (signUpError.message || "").toLowerCase();
+        if (msg.includes("already registered") || msg.includes("already exists")) {
+          throw new Error("Incorrect password. Please try again, or contact your administrator to reset your password.");
+        }
+        if (msg.includes("password")) {
+          throw new Error(`Password error: ${signUpError.message}`);
+        }
+        throw new Error(`Unable to sign in: ${signUpError.message}`);
       }
 
       if (signUpData?.session) {
@@ -213,8 +219,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
+      // Signup succeeded but no session (usually email confirmation is enabled).
       const { error: loginError } = await supabase.auth.signInWithPassword({ email, password });
-      if (loginError) throw loginError;
+      if (loginError) {
+        const msg = (loginError.message || "").toLowerCase();
+        if (msg.includes("email not confirmed")) {
+          throw new Error("Email not confirmed. Please confirm your email in Supabase Auth settings or disable email confirmation.");
+        }
+        throw new Error(loginError.message || "Unable to sign in. Please try again.");
+      }
 
       const { data } = await supabase.auth.getSession();
       if (data.session?.user) {
@@ -223,7 +236,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return;
     } else if (error) {
-      throw error;
+      const msg = (error.message || "").toLowerCase();
+      if (msg.includes("email not confirmed")) {
+        throw new Error("Email not confirmed. Please confirm your email or contact your administrator.");
+      }
+      if (msg.includes("too many requests") || msg.includes("rate limit")) {
+        throw new Error("Too many login attempts. Please wait a moment and try again.");
+      }
+      throw new Error(error.message || "Unable to sign in. Please try again.");
     }
 
     const { data } = await supabase.auth.getSession();
