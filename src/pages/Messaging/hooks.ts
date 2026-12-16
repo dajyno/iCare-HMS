@@ -21,6 +21,82 @@ function messagesKey(conversationId?: string) {
   return ["messages", conversationId || "none"];
 }
 
+type StaffMessagingRow = {
+  authUserId?: string;
+  name?: string;
+  email?: string;
+  position?: string;
+};
+
+async function fetchMessagingUserRows(tenantId: string): Promise<MessagingUser[]> {
+  const columns = "id, full_name, email, role, status, tenant_id";
+
+  // Prefer the service-role proxy so RLS cannot hide tenant users, then fall back
+  // to the direct client with its automatic tenant filter.
+  const adminQuery = adminSupabase
+    .from("users")
+    .select(columns)
+    .or("status.eq.active,status.is.null")
+    .eq("tenant_id", tenantId)
+    .order("full_name", { ascending: true });
+  const adminRes = await adminQuery;
+
+  if (!adminRes.error) {
+    return (toCamel(adminRes.data) || []) as MessagingUser[];
+  }
+
+  const directQuery = supabase
+    .from("users")
+    .select(columns)
+    .or("status.eq.active,status.is.null")
+    .eq("tenant_id", tenantId)
+    .order("full_name", { ascending: true });
+  const directRes = await directQuery;
+
+  if (directRes.error) {
+    const message = typeof directRes.error === "string"
+      ? directRes.error
+      : directRes.error?.message || "Failed to load users";
+    throw new Error(message);
+  }
+
+  return (toCamel(directRes.data) || []) as MessagingUser[];
+}
+
+async function fetchLoginEnabledStaffRows(tenantId: string): Promise<StaffMessagingRow[]> {
+  const columns = "auth_user_id, name, email, position";
+
+  const adminQuery = adminSupabase
+    .from("staff")
+    .select(columns)
+    .eq("tenant_id", tenantId)
+    .eq("can_login", true);
+  const adminRes = await adminQuery;
+
+  const normalize = (data: any) =>
+    ((toCamel(data) || []) as StaffMessagingRow[]).filter((row) => !!row.authUserId);
+
+  if (!adminRes.error) {
+    return normalize(adminRes.data);
+  }
+
+  const directQuery = supabase
+    .from("staff")
+    .select(columns)
+    .eq("tenant_id", tenantId)
+    .eq("can_login", true);
+  const directRes = await directQuery;
+
+  if (directRes.error) {
+    const message = typeof directRes.error === "string"
+      ? directRes.error
+      : directRes.error?.message || "Failed to load login-enabled staff";
+    throw new Error(message);
+  }
+
+  return normalize(directRes.data);
+}
+
 export function useMessagingUsers(options?: { enabled?: boolean }) {
   const { user } = useAuth();
   const tenantId = getCurrentTenantId() || (user as any)?.tenantId || null;
@@ -30,34 +106,55 @@ export function useMessagingUsers(options?: { enabled?: boolean }) {
     queryKey: [...USERS_KEY, tenantId, user?.id],
     enabled,
     queryFn: async () => {
-      // Prefer admin proxy (service-role) for reliability with RLS; fall back to direct client.
-      let data: any = null;
-      let error: any = null;
+      const [userResult, staffResult] = await Promise.allSettled([
+        fetchMessagingUserRows(tenantId as string),
+        fetchLoginEnabledStaffRows(tenantId as string),
+      ]);
 
-      const adminRes = await adminSupabase
-        .from("users")
-        .select("id, full_name, email, role, status, tenant_id")
-        .eq("tenant_id", tenantId)
-        .eq("status", "active")
-        .order("full_name", { ascending: true });
+      const userRows = userResult.status === "fulfilled" ? userResult.value : [];
+      const staffRows = staffResult.status === "fulfilled" ? staffResult.value : [];
 
-      data = adminRes.data;
-      error = adminRes.error;
-
-      if (error) {
-        const directRes = await supabase
-          .from("users")
-          .select("id, full_name, email, role, status, tenant_id")
-          .eq("tenant_id", tenantId)
-          .eq("status", "active")
-          .order("full_name", { ascending: true });
-        data = directRes.data;
-        error = directRes.error;
+      if (userResult.status === "rejected") {
+        console.warn("Could not load tenant users for messaging:", userResult.reason);
+      }
+      if (staffResult.status === "rejected") {
+        console.warn("Could not load login-enabled staff for messaging:", staffResult.reason);
       }
 
-      if (error) throw new Error(typeof error === "string" ? error : (error.message || "Failed to load users"));
-      const users = (toCamel(data) as MessagingUser[]).filter((u) => u.id !== user?.id);
-      return users;
+      if (userRows.length === 0 && staffRows.length === 0) {
+        const error = userResult.status === "rejected"
+          ? userResult.reason
+          : staffResult.status === "rejected"
+            ? staffResult.reason
+            : null;
+        if (error) throw error;
+      }
+
+      const merged = new Map<string, MessagingUser>();
+
+      for (const row of userRows) {
+        if (row?.id) merged.set(row.id, { ...row });
+      }
+
+      // Staff records win for display names/roles because they are kept current
+      // by the Staff module. The auth user ID remains the messaging identity.
+      for (const staff of staffRows) {
+        const id = staff.authUserId;
+        if (!id) continue;
+        const existing = merged.get(id);
+        merged.set(id, {
+          id,
+          fullName: staff.name || existing?.fullName || "Unnamed user",
+          email: staff.email || existing?.email || "",
+          role: staff.position || existing?.role || "Staff",
+          status: existing?.status || "active",
+          tenantId: existing?.tenantId || (tenantId as string),
+        });
+      }
+
+      return [...merged.values()]
+        .filter((item) => item.id !== user?.id)
+        .sort((a, b) => (a.fullName || "").localeCompare(b.fullName || ""));
     },
     staleTime: 60_000,
   });
