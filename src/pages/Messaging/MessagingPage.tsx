@@ -124,7 +124,8 @@ export default function MessagingPage() {
     }
     const recent = users.filter((u) => recentPartnerIds.has(u.id));
     const others = users.filter((u) => !recentPartnerIds.has(u.id));
-    return [...recent, ...others].slice(0, 6);
+    // Show every available recipient; the list itself is scrollable.
+    return [...recent, ...others];
   }, [users, conversations]);
 
   const filteredRecipients = useMemo(() => {
@@ -186,7 +187,9 @@ export default function MessagingPage() {
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-sm font-semibold text-slate-900">Start a new conversation</h2>
-            <span className="text-xs text-slate-500">Tenant users only</span>
+            <span className="text-xs text-slate-500">
+              {users.length} login-enabled {users.length === 1 ? "user" : "users"} available
+            </span>
           </div>
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -198,7 +201,7 @@ export default function MessagingPage() {
             />
           </div>
           <p className="text-xs text-slate-500">
-            {recipientQuery.trim() ? "Search results" : "Suggested users — type to search all users"}
+            {recipientQuery.trim() ? "Search results" : "Choose from all available login-enabled users"}
           </p>
           <div className="max-h-56 overflow-y-auto border border-slate-100 rounded-lg divide-y divide-slate-100">
             {usersLoading ? (
@@ -212,7 +215,9 @@ export default function MessagingPage() {
               </div>
             ) : filteredRecipients.length === 0 ? (
               <div className="p-4 text-sm text-slate-500">
-                {recipientQuery.trim() ? "No users match your search." : "No suggested users yet. Type to search all tenant users."}
+                {recipientQuery.trim()
+                  ? "No available users match your search."
+                  : "No login-enabled users are available. Enable Login Access from the Staff list to add someone."}
               </div>
             ) : (
               filteredRecipients.map((u) => (

@@ -12,6 +12,7 @@ import DashboardLayout from "./layouts/DashboardLayout";
 import AdminLayout from "./layouts/AdminLayout";
 import TenantRouteGuard from "./components/TenantRouteGuard";
 import HospitalNotFound from "./components/HospitalNotFound";
+import RouteErrorBoundary from "./components/RouteErrorBoundary";
 
 const Login = lazy(() => import("./pages/Auth/Login"));
 const TenantLogin = lazy(() => import("./pages/Auth/TenantLogin"));
@@ -110,6 +111,7 @@ export default function App() {
           <AuthProvider>
             <AdminAuthProvider>
               <GlobalSettingsProvider>
+              <RouteErrorBoundary>
               <Suspense fallback={<PageLoading />}>
               <Routes>
                 {/* Super Admin Routes */}
@@ -177,6 +179,7 @@ export default function App() {
                 <Route path="*" element={<HospitalNotFound />} />
               </Routes>
               </Suspense>
+              </RouteErrorBoundary>
               </GlobalSettingsProvider>
             </AdminAuthProvider>
           </AuthProvider>

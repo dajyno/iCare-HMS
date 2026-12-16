@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -46,6 +47,7 @@ export default function StaffList() {
   const navigate = useNavigate();
   const { hospital_slug } = useParams();
   const { records, loading, page, pageSize, totalCount, setPage, setPageSize, updateRecord, refreshRecords } = useStaff();
+  const queryClient = useQueryClient();
   const checkSeatLimit = useCheckSeatLimit();
   const [searchTerm, setSearchTerm] = useState("");
   const [activeFilter, setActiveFilter] = useState<string>("All Staff");
@@ -147,7 +149,10 @@ export default function StaffList() {
       if (staff.canLogin) {
         const res = await disableLoginForStaff(staff);
         if (res.error) toast.error(`${staff.name}: ${res.error}`);
-        else toast.success(`Login disabled for ${staff.name}`);
+        else {
+          queryClient.invalidateQueries({ queryKey: ["message-users"] });
+          toast.success(`Login disabled for ${staff.name}`);
+        }
       } else {
         const seat = await checkSeatLimit();
         if (!seat.allowed) {
@@ -156,7 +161,10 @@ export default function StaffList() {
         }
         const res = await enableLoginForStaff(staff);
         if (res.error) toast.error(`${staff.name}: ${res.error}`);
-        else toast.success(`Login enabled for ${staff.name} (password: ${DEFAULT_PASSWORD})`);
+        else {
+          queryClient.invalidateQueries({ queryKey: ["message-users"] });
+          toast.success(`Login enabled for ${staff.name} (password: ${DEFAULT_PASSWORD})`);
+        }
       }
     } finally {
       setBulkUpdating(false);
@@ -218,6 +226,9 @@ export default function StaffList() {
       }
 
       await refreshRecords();
+      if (ok > 0) {
+        queryClient.invalidateQueries({ queryKey: ["message-users"] });
+      }
       toast.success(`${enable ? "Enabled" : "Disabled"} login for ${ok} staff${ok === 1 ? "" : "s"}${skipped ? ` (${skipped} skipped)` : ""}.`);
       setSelectedIds(new Set());
     } finally {
