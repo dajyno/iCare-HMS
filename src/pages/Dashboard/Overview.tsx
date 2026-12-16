@@ -475,7 +475,13 @@ const Overview = () => {
       </div>
 
       {admitModalOpen && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 p-6">
+              <Skeleton className="h-64 w-full max-w-4xl rounded-xl bg-white" />
+            </div>
+          }
+        >
           <NewAdmissionWizard
             open={admitModalOpen}
             onClose={() => setAdmitModalOpen(false)}
