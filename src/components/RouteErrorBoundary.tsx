@@ -1,11 +1,12 @@
 import React from "react";
 import { useLocation } from "react-router-dom";
-import { AlertCircle, RefreshCw } from "lucide-react";
+import { AlertCircle, Home, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 interface Props {
   children: React.ReactNode;
   resetKey: string;
+  dashboardPath: string;
 }
 
 interface State {
@@ -50,7 +51,7 @@ class RouteErrorBoundaryInner extends ComponentBase {
     }
   }
 
-  handleReload = async () => {
+  handleReloadLatest = async () => {
     try {
       if ("serviceWorker" in navigator) {
         const registrations = await navigator.serviceWorker.getRegistrations();
@@ -68,6 +69,14 @@ class RouteErrorBoundaryInner extends ComponentBase {
     const url = new URL(window.location.href);
     url.searchParams.set("__reload", String(Date.now()));
     window.location.href = url.toString();
+  };
+
+  handleReloadPage = () => {
+    window.location.reload();
+  };
+
+  handleGoToDashboard = () => {
+    window.location.assign((this.props as Props).dashboardPath || "/");
   };
 
   render() {
@@ -90,13 +99,26 @@ class RouteErrorBoundaryInner extends ComponentBase {
               <p className="mt-1 text-sm leading-relaxed text-slate-600">
                 {stale
                   ? "Your browser is using cached files from an older version. Reload to get the latest files and continue."
-                  : "Something went wrong while opening this page. Reloading usually fixes it."}
+                  : "Something went wrong while opening this page. You can go back to the dashboard or try reloading this page."}
               </p>
 
-              <Button onClick={() => void this.handleReload()} className="mt-4 w-full gap-2">
-                <RefreshCw className="h-4 w-4" />
-                Reload latest version
-              </Button>
+              {stale ? (
+                <Button onClick={() => void this.handleReloadLatest()} className="mt-4 w-full gap-2">
+                  <RefreshCw className="h-4 w-4" />
+                  Reload latest version
+                </Button>
+              ) : (
+                <div className="mt-4 space-y-2">
+                  <Button onClick={this.handleGoToDashboard} className="w-full gap-2">
+                    <Home className="h-4 w-4" />
+                    Go to dashboard
+                  </Button>
+                  <Button variant="outline" onClick={this.handleReloadPage} className="w-full gap-2">
+                    <RefreshCw className="h-4 w-4" />
+                    Reload this page
+                  </Button>
+                </div>
+              )}
 
               <details className="mt-4">
                 <summary className="cursor-pointer text-xs font-medium text-slate-400 hover:text-slate-600">
@@ -114,10 +136,26 @@ class RouteErrorBoundaryInner extends ComponentBase {
   }
 }
 
+function getDashboardPath(pathname: string) {
+  if (pathname.startsWith("/admin")) return "/admin";
+  const segment = pathname.split("/").filter(Boolean)[0];
+  const globalSegments = new Set([
+    "login",
+    "privacy",
+    "refund-policy",
+    "terms-of-service",
+  ]);
+  if (!segment || globalSegments.has(segment)) return "/";
+  return `/${segment}/dashboard`;
+}
+
 export default function RouteErrorBoundary({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   return (
-    <RouteErrorBoundaryInner resetKey={`${location.pathname}${location.search}`}>
+    <RouteErrorBoundaryInner
+      resetKey={`${location.pathname}${location.search}`}
+      dashboardPath={getDashboardPath(location.pathname)}
+    >
       {children}
     </RouteErrorBoundaryInner>
   );

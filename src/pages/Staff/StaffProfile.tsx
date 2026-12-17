@@ -113,6 +113,22 @@ export default function StaffProfile() {
     }
   }, [staff?.staff_id]);
 
+  const { data: auditLogs = [] } = useQuery({
+    queryKey: ["staff-audit-logs", staff?.authUserId],
+    queryFn: async () => {
+      if (!staff?.authUserId) return [];
+      const { data, error } = await (supabase as any)
+        .from("audit_logs")
+        .select("*")
+        .eq("user_id", staff.authUserId)
+        .order("timestamp", { ascending: false })
+        .limit(50);
+      if (error) throw error;
+      return (data as AuditLog[]) ?? [];
+    },
+    enabled: !!staff?.authUserId,
+  });
+
   if (!staff) {
     return (
       <div className="text-center py-24">
@@ -133,22 +149,6 @@ export default function StaffProfile() {
     (!!user.email && !!staff.email && user.email.toLowerCase() === staff.email.toLowerCase())
   );
   const staffRole: string = mapPositionToRole(staff.position);
-
-  const { data: auditLogs = [] } = useQuery({
-    queryKey: ["staff-audit-logs", staff?.authUserId],
-    queryFn: async () => {
-      if (!staff?.authUserId) return [];
-      const { data, error } = await (supabase as any)
-        .from("audit_logs")
-        .select("*")
-        .eq("user_id", staff.authUserId)
-        .order("timestamp", { ascending: false })
-        .limit(50);
-      if (error) throw error;
-      return (data as AuditLog[]) ?? [];
-    },
-    enabled: !!staff?.authUserId,
-  });
 
   const handlePictureUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
