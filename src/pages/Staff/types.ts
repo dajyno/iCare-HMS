@@ -17,4 +17,6 @@ export interface StaffRecord {
   password: string;
   profilePicture: string;
   authUserId?: string;
+  primaryBranchId?: string | null;
+  branchIds?: string[];
 }

@@ -529,6 +529,38 @@ model PlatformAdmin {
   updatedAt DateTime @updatedAt
 }
 
+model Branch {
+  id        String   @id @default(cuid())
+  tenantId  String?
+  tenant    Tenant?  @relation(fields: [tenantId], references: [tenantId])
+  name      String
+  code      String
+  address   String   @default("")
+  phone     String   @default("")
+  email     String   @default("")
+  isActive  Boolean  @default(true)
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  staffAssignments StaffBranchAssignment[]
+
+  @@unique([tenantId, code])
+}
+
+model StaffBranchAssignment {
+  id        String   @id @default(cuid())
+  tenantId  String?
+  tenant    Tenant?  @relation(fields: [tenantId], references: [tenantId])
+  staffId   String
+  branchId  String
+  branch    Branch   @relation(fields: [branchId], references: [id])
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@unique([staffId, branchId])
+}
+
 model Tenant {
   tenantId              String   @id // e.g., "T-CITY-04"
   hospitalName          String
@@ -543,6 +575,8 @@ model Tenant {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
+  branches           Branch[]
+  staffBranchAssignments StaffBranchAssignment[]
   users              User[]
   departments        Department[]
   staffProfiles      StaffProfile[]

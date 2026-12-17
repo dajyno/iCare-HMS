@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Loader2,
   Users,
+  Building2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -31,8 +32,9 @@ import type { RoleKey } from "@/src/types/globalSettings";
 import { POSITION_TO_ROLE } from "@/src/pages/Staff/data";
 import { toast } from "sonner";
 import type { StaffRecord } from "@/src/pages/Staff/types";
+import BranchesSettings from "./BranchesSettings";
 
-type ActiveTab = "general" | "financial" | "security" | "notifications" | "regional" | "database";
+type ActiveTab = "general" | "financial" | "security" | "branches" | "notifications" | "regional" | "database";
 
 const ROLES_ORDER: RoleKey[] = [
   "HospitalAdmin", "ChiefMedicalOfficer", "Doctor", "Nurse",
@@ -340,6 +342,7 @@ export default function Settings() {
     { key: "general", icon: SettingsIcon, label: "General" },
     { key: "financial", icon: DollarSign, label: "Financial & Tax" },
     { key: "security", icon: Shield, label: "Security & Roles" },
+    { key: "branches", icon: Building2, label: "Branches" },
     { key: "notifications", icon: Bell, label: "Notifications" },
     { key: "regional", icon: Globe, label: "Regional & Localization" },
     { key: "database", icon: Database, label: "Database Maintenance" },
@@ -575,6 +578,8 @@ export default function Settings() {
               </CardContent>
             </Card>
           )}
+
+          {activeTab === "branches" && <BranchesSettings />}
 
           {activeTab === "notifications" && (
             <>

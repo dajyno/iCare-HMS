@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { ArrowLeft, Building2, Users, UserRound, Stethoscope, BedDouble, TrendingUp, DollarSign, Mail, Key, Loader2, AlertCircle, ExternalLink, CheckCircle2, Settings, Save, ChevronDown, Trash2 } from "lucide-react";
+import { ArrowLeft, Building2, Users, UserRound, Stethoscope, BedDouble, TrendingUp, DollarSign, Mail, Key, Loader2, AlertCircle, ExternalLink, CheckCircle2, Settings, Save, ChevronDown, Trash2, MapPin, Plus } from "lucide-react";
 import { adminSupabase } from "../../lib/adminSupabase";
 import { toCamel, getCurrentTenantId, setCurrentTenantId } from "../../lib/supabase";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import type { Tenant } from "../../types/tenant";
+import type { Branch } from "../../types/branch";
 import { ALL_MODULES, TIER_DISPLAY_NAMES, TIER_MODULE_DEFAULTS } from "../../lib/moduleAccess";
 
 const CURRENCY = "\u20A6";
@@ -98,6 +99,7 @@ const TenantDetail: React.FC = () => {
 
   const [adminOpen, setAdminOpen] = useState(true);
   const [identityOpen, setIdentityOpen] = useState(false);
+  const [branchesOpen, setBranchesOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [metricsOpen, setMetricsOpen] = useState(true);
 
@@ -121,6 +123,36 @@ const TenantDetail: React.FC = () => {
   const [savingIdentity, setSavingIdentity] = useState(false);
   const [identityError, setIdentityError] = useState("");
   const [identitySuccess, setIdentitySuccess] = useState("");
+
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchesError, setBranchesError] = useState("");
+  const [savingBranch, setSavingBranch] = useState(false);
+  const [newBranchName, setNewBranchName] = useState("");
+  const [newBranchCode, setNewBranchCode] = useState("");
+  const [newBranchAddress, setNewBranchAddress] = useState("");
+
+  const fetchBranches = useCallback(async () => {
+    if (!tenantId) return;
+    setBranchesLoading(true);
+    const { data, error } = await (adminSupabase as any)
+      .from("branches")
+      .select("*")
+      .eq("tenant_id", tenantId)
+      .order("name", { ascending: true });
+    if (error) {
+      setBranches([]);
+      setBranchesError("Branch tables are not available yet. Apply the branch database migration to enable this section.");
+    } else {
+      setBranches(((data || []) as any[]).map((row) => toCamel(row) as Branch));
+      setBranchesError("");
+    }
+    setBranchesLoading(false);
+  }, [tenantId]);
+
+  useEffect(() => {
+    void fetchBranches();
+  }, [fetchBranches]);
 
   useEffect(() => {
     const prev = getCurrentTenantId();
@@ -322,6 +354,50 @@ const TenantDetail: React.FC = () => {
     const { data: refreshed } = await adminSupabase.from("tenants").select("*").eq("tenant_id", tenantId).maybeSingle();
     if (refreshed) setTenant(toCamel(refreshed) as Tenant);
     setTimeout(() => setIdentitySuccess(""), 3000);
+  };
+
+  const handleCreateBranch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tenantId || !newBranchName.trim() || !newBranchCode.trim()) return;
+    setSavingBranch(true);
+    setBranchesError("");
+    const { error } = await (adminSupabase as any).from("branches").insert({
+      tenant_id: tenantId,
+      name: newBranchName.trim(),
+      code: newBranchCode.trim().toUpperCase(),
+      address: newBranchAddress.trim(),
+      is_active: true,
+      is_default: branches.length === 0,
+    });
+    setSavingBranch(false);
+    if (error) {
+      setBranchesError(error.message || "Failed to add branch.");
+      return;
+    }
+    setNewBranchName("");
+    setNewBranchCode("");
+    setNewBranchAddress("");
+    await fetchBranches();
+  };
+
+  const handleToggleBranch = async (branch: Branch, updates: Partial<Branch>) => {
+    if (!tenantId) return;
+    setBranchesError("");
+    if (updates.isDefault) {
+      await (adminSupabase as any).from("branches").update({ is_default: false }).eq("tenant_id", tenantId);
+    }
+    const dbUpdates: Record<string, any> = {};
+    if (updates.isActive !== undefined) dbUpdates.is_active = updates.isActive;
+    if (updates.isDefault !== undefined) dbUpdates.is_default = updates.isDefault;
+    const { error } = await (adminSupabase as any)
+      .from("branches")
+      .update(dbUpdates)
+      .eq("id", branch.id);
+    if (error) {
+      setBranchesError(error.message || "Failed to update branch.");
+      return;
+    }
+    await fetchBranches();
   };
 
   const handleResetPassword = async () => {
@@ -852,6 +928,117 @@ const TenantDetail: React.FC = () => {
                 {identitySuccess}
               </div>
             )}
+          </SectionCard>
+
+          <SectionCard
+            icon={MapPin}
+            title="Branches"
+            description="Hospital locations, default branch, and branch availability."
+            open={branchesOpen}
+            onToggle={() => setBranchesOpen((v) => !v)}
+          >
+            <div className="space-y-4">
+              {branchesError && (
+                <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium px-3 py-2 rounded-lg flex items-center gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  {branchesError}
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs text-slate-500">
+                  {branches.length} branch{branches.length === 1 ? "" : "es"} configured
+                </p>
+                <Button variant="ghost" size="sm" onClick={() => void fetchBranches()} disabled={branchesLoading} className="h-8 text-xs">
+                  {branchesLoading ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : null}
+                  Refresh
+                </Button>
+              </div>
+
+              <div className="space-y-2">
+                {branches.map((branch) => (
+                  <div key={branch.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3">
+                    <div className="flex items-start gap-3">
+                      <div className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-100">
+                        <MapPin className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold text-slate-900">{branch.name}</p>
+                          <span className="font-mono text-[10px] text-slate-500">{branch.code}</span>
+                          {branch.isDefault && <Badge variant="outline" className="border-blue-200 bg-blue-50 text-blue-700">Default</Badge>}
+                          {!branch.isActive && <Badge variant="outline" className="border-slate-200 bg-slate-50 text-slate-500">Inactive</Badge>}
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">{branch.address || "No address set"}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {!branch.isDefault && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 text-xs"
+                          onClick={() => void handleToggleBranch(branch, { isDefault: true })}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                          Make default
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 text-xs"
+                        onClick={() => void handleToggleBranch(branch, { isActive: !branch.isActive })}
+                      >
+                        {branch.isActive ? "Deactivate" : "Activate"}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+                {branches.length === 0 && !branchesLoading && !branchesError && (
+                  <div className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+                    No branches found. Add the first location below.
+                  </div>
+                )}
+              </div>
+
+              <form onSubmit={handleCreateBranch} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end border-t border-slate-100 pt-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Branch Name</Label>
+                  <Input
+                    value={newBranchName}
+                    onChange={(e) => setNewBranchName(e.target.value)}
+                    placeholder="West Campus"
+                    className="bg-white border-slate-300 text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Code</Label>
+                  <Input
+                    value={newBranchCode}
+                    onChange={(e) => setNewBranchCode(e.target.value.toUpperCase())}
+                    placeholder="WEST"
+                    className="bg-white border-slate-300 text-slate-900 font-mono focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Address</Label>
+                  <Input
+                    value={newBranchAddress}
+                    onChange={(e) => setNewBranchAddress(e.target.value)}
+                    placeholder="Optional"
+                    className="bg-white border-slate-300 text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <Button type="submit" disabled={savingBranch} className="bg-blue-600 hover:bg-blue-700 shadow-[0_0_12px_rgba(37,99,235,0.15)] text-sm h-10 text-white">
+                    {savingBranch ? <Loader2 className="w-4 h-4 animate-spin mr-1.5" /> : <Plus className="w-4 h-4 mr-1.5" />}
+                    Add Branch
+                  </Button>
+                </div>
+              </form>
+            </div>
           </SectionCard>
 
           <SectionCard

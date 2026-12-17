@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { supabase, getCurrentTenantId } from "@/src/lib/supabase";
 import { adminSupabase } from "@/src/lib/adminSupabase";
 import { useStaff } from "./StaffContext";
+import { useBranch } from "@/src/context/BranchContext";
 import { CLINICIAN_POSITIONS, mapPositionToRole } from "./data";
 import { useCheckSeatLimit } from "@/src/hooks/useSeatLimit";
 
@@ -24,14 +25,18 @@ interface Props {
   onClose: () => void;
 }
 
-const SAMPLE_STAFF_CSV = `First Name,Last Name,Email,Staff ID,Position,Department,Phone,Gender,Employment Type
-Amaka,Okafor,amaka.okafor@example.com,STF-001,Medical Doctors,Clinical / Medical,+2348012345678,Female,Full-time
-Tunde,Balogun,tunde.balogun@example.com,STF-002,Nursing,Clinical / Medical,+2348023456789,Male,Full-time
-Chidinma,Eze,chidinma.eze@example.com,STF-003,Pharmacy,Clinical Support Services,+2348034567890,Female,Contract
+function createSampleStaffCsv(defaultBranchCode: string, additionalBranchCode: string) {
+  const primary = defaultBranchCode || "MAIN";
+  const additional = additionalBranchCode || "";
+  return `First Name,Last Name,Email,Staff ID,Position,Department,Phone,Gender,Employment Type,Primary Branch,Additional Branches
+Amaka,Okafor,amaka.okafor@example.com,STF-001,Medical Doctors,Clinical / Medical,+2348012345678,Female,Full-time,${primary},${additional}
+Tunde,Balogun,tunde.balogun@example.com,STF-002,Nursing,Clinical / Medical,+2348023456789,Male,Full-time,${primary},
+Chidinma,Eze,chidinma.eze@example.com,STF-003,Pharmacy,Clinical Support Services,+2348034567890,Female,Contract,${primary},
 `;
+}
 
-function downloadSampleCsv() {
-  const blob = new Blob([SAMPLE_STAFF_CSV], { type: "text/csv;charset=utf-8;" });
+function downloadSampleCsv(csv: string) {
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -104,6 +109,7 @@ function makeStaffId(index: number) {
 export default function StaffUploadModal({ open, onClose }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { refreshRecords } = useStaff();
+  const { branches, activeBranches } = useBranch();
   const checkSeatLimit = useCheckSeatLimit();
   const [dragOver, setDragOver] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -112,6 +118,11 @@ export default function StaffUploadModal({ open, onClose }: Props) {
   const [allowLogin, setAllowLogin] = useState(false);
   const [defaultPassword, setDefaultPassword] = useState("password");
   const [result, setResult] = useState<{ imported: number; failed: number; errors: string[] } | null>(null);
+
+  const branchSupportReady = branches.length > 0;
+  const defaultBranch = activeBranches.find((b) => b.isDefault) || activeBranches[0];
+  const sampleAdditionalBranch = activeBranches.find((b) => b.id !== defaultBranch?.id);
+  const sampleCsv = createSampleStaffCsv(defaultBranch?.code || "", sampleAdditionalBranch?.code || "");
 
   const reset = () => {
     setFileName(null);
@@ -169,8 +180,22 @@ export default function StaffUploadModal({ open, onClose }: Props) {
       const headers = rows[0].map(normalizeHeader);
       const dataRows = rows.slice(1);
       const records: Record<string, any>[] = [];
+      const branchAssignments = new Map<string, string[]>();
       const errors: string[] = [];
       const tenantId = getCurrentTenantId();
+
+      const resolveBranch = (value: string): { id: string | null; error?: string } => {
+        const trimmed = value.trim();
+        if (!trimmed) return { id: null };
+        const match = branches.find((b) =>
+          b.id.toLowerCase() === trimmed.toLowerCase() ||
+          b.code.toLowerCase() === trimmed.toLowerCase() ||
+          b.name.toLowerCase() === trimmed.toLowerCase()
+        );
+        if (!match) return { id: null, error: `branch "${trimmed}" was not found` };
+        if (!match.isActive) return { id: null, error: `branch "${trimmed}" is inactive` };
+        return { id: match.id };
+      };
 
       dataRows.forEach((values, idx) => {
         const row: Record<string, string> = {};
@@ -190,6 +215,8 @@ export default function StaffUploadModal({ open, onClose }: Props) {
         const employmentType = getCol(row, "Employment Type", "employment_type");
         const allowLoginCol = getCol(row, "Allow Login", "allow_login", "Can Login", "can_login").toLowerCase();
         const rowAllowLogin = allowLogin || ["yes", "true", "1", "y"].includes(allowLoginCol);
+        const primaryBranchRaw = getCol(row, "Primary Branch", "primary_branch", "Branch");
+        const additionalBranchesRaw = getCol(row, "Additional Branches", "additional_branches");
 
         if (!fullName && !email) {
           errors.push(`Row ${idx + 2}: missing name and email.`);
@@ -202,6 +229,30 @@ export default function StaffUploadModal({ open, onClose }: Props) {
         if (rowAllowLogin && !email) {
           errors.push(`Row ${idx + 2}: email is required when login is enabled.`);
           return;
+        }
+
+        let primaryBranchId = defaultBranch?.id || null;
+        if (primaryBranchRaw.trim()) {
+          const primary = resolveBranch(primaryBranchRaw);
+          if (primary.error) {
+            errors.push(`Row ${idx + 2}: ${primary.error}.`);
+            return;
+          }
+          primaryBranchId = primary.id;
+        }
+
+        const additionalBranchIds: string[] = [];
+        if (additionalBranchesRaw.trim()) {
+          for (const part of additionalBranchesRaw.split(/[|;]/).map((v) => v.trim()).filter(Boolean)) {
+            const additional = resolveBranch(part);
+            if (additional.error) {
+              errors.push(`Row ${idx + 2}: ${additional.error}.`);
+              return;
+            }
+            if (additional.id && additional.id !== primaryBranchId && !additionalBranchIds.includes(additional.id)) {
+              additionalBranchIds.push(additional.id);
+            }
+          }
         }
 
         records.push({
@@ -218,7 +269,9 @@ export default function StaffUploadModal({ open, onClose }: Props) {
           can_login: !!(rowAllowLogin && email),
           password: rowAllowLogin && email ? defaultPassword.trim() : "",
           profile_picture: "",
+          ...(branchSupportReady ? { primary_branch_id: primaryBranchId } : {}),
         });
+        branchAssignments.set(staffId, additionalBranchIds);
 
         void employmentType;
       });
@@ -255,6 +308,24 @@ export default function StaffUploadModal({ open, onClose }: Props) {
           continue;
         }
 
+        const additionalBranchIds = branchAssignments.get(record.staff_id) || [];
+        const allBranchIds = record.primary_branch_id
+          ? [...new Set([record.primary_branch_id, ...additionalBranchIds])]
+          : additionalBranchIds;
+        if (branchSupportReady && allBranchIds.length > 0 && tenantId) {
+          const { error: assignmentError } = await (supabase as any)
+            .from("staff_branch_assignments")
+            .insert(allBranchIds.map((branchId: string) => ({
+              tenant_id: tenantId,
+              staff_id: record.staff_id,
+              branch_id: branchId,
+              is_primary: branchId === record.primary_branch_id,
+            })));
+          if (assignmentError) {
+            errors.push(`${record.name}: staff imported, but branch assignments could not be saved (${assignmentError.message || "unknown error"}).`);
+          }
+        }
+
         if (record.can_login && record.email) {
           try {
             const role = mapPositionToRole(record.position);
@@ -262,7 +333,7 @@ export default function StaffUploadModal({ open, onClose }: Props) {
               email: record.email,
               password: defaultPassword.trim(),
               email_confirm: true,
-              user_metadata: { full_name: record.name, role },
+              user_metadata: { full_name: record.name, role, primary_branch_id: record.primary_branch_id, branch_ids: additionalBranchIds },
             });
 
             let authUserId: string | undefined = (created as any)?.user?.id;
@@ -277,7 +348,7 @@ export default function StaffUploadModal({ open, onClose }: Props) {
                   authUserId = existing.id;
                   await adminSupabase.auth.admin.updateUserById(existing.id, {
                     password: defaultPassword.trim(),
-                    user_metadata: { full_name: record.name, role },
+                    user_metadata: { full_name: record.name, role, primary_branch_id: record.primary_branch_id, branch_ids: additionalBranchIds },
                   });
                 } else {
                   errors.push(`${record.name}: login account already exists but could not be linked.`);
@@ -434,10 +505,14 @@ export default function StaffUploadModal({ open, onClose }: Props) {
                   First Name, Last Name, Email, Staff ID, Position, Department
                 </p>
                 <p className="text-xs text-slate-400 mt-1">
-                  Optional: Phone, Gender, Employment Type
+                  Optional: Phone, Gender, Employment Type, Primary Branch, Additional Branches
+                </p>
+                <p className="text-xs text-slate-400 mt-1">
+                  Branches accept a name or code. Primary defaults to the hospital's default branch.
+                  Separate additional branches with | or ;.
                 </p>
               </div>
-              <Button type="button" variant="outline" size="sm" className="gap-2 shrink-0" onClick={downloadSampleCsv}>
+              <Button type="button" variant="outline" size="sm" className="gap-2 shrink-0" onClick={() => downloadSampleCsv(sampleCsv)}>
                 <Download className="w-4 h-4" />
                 Sample CSV
               </Button>

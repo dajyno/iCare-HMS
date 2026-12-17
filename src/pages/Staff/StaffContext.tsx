@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
-import { supabase } from "@/src/lib/supabase";
+import { supabase, getCurrentTenantId } from "@/src/lib/supabase";
 import { useAuth } from "@/src/context/AuthContext";
 import type { StaffRecord } from "./types";
 
@@ -35,6 +35,8 @@ function dbToStaffRecord(row: any): StaffRecord {
     password: row.password || "",
     profilePicture: row.profile_picture || "",
     authUserId: row.auth_user_id || undefined,
+    primaryBranchId: row.primary_branch_id || null,
+    branchIds: [],
   };
 }
 
@@ -54,7 +56,27 @@ function staffToDb(record: Partial<StaffRecord>): Record<string, any> {
   if (record.password !== undefined) db.password = record.password;
   if (record.profilePicture !== undefined) db.profile_picture = record.profilePicture;
   if (record.authUserId !== undefined) db.auth_user_id = record.authUserId;
+  if (record.primaryBranchId !== undefined) db.primary_branch_id = record.primaryBranchId || null;
   return db;
+}
+
+async function syncBranchAssignments(record: StaffRecord, fallbackTenantId?: string | null) {
+  try {
+    const tenantId = fallbackTenantId || getCurrentTenantId();
+    if (!tenantId || !record.primaryBranchId) return;
+    const branchIds = Array.from(new Set([record.primaryBranchId, ...(record.branchIds || [])]));
+    await (supabase as any).from("staff_branch_assignments").delete().eq("staff_id", record.staff_id);
+    await (supabase as any).from("staff_branch_assignments").insert(
+      branchIds.map((branchId) => ({
+        tenant_id: tenantId,
+        staff_id: record.staff_id,
+        branch_id: branchId,
+        is_primary: branchId === record.primaryBranchId,
+      }))
+    );
+  } catch {
+    // Branch tables may not exist yet; staff record remains usable.
+  }
 }
 
 export function StaffProvider({ children }: { children: ReactNode }) {
@@ -81,7 +103,27 @@ export function StaffProvider({ children }: { children: ReactNode }) {
       staffTable().select("*").order("created_at", { ascending: false }).range(from, to),
     ]);
     if (!dataResult.error && dataResult.data) {
-      setRecords(dataResult.data.map(dbToStaffRecord));
+      const mapped = dataResult.data.map(dbToStaffRecord);
+      if (mapped.length > 0) {
+        try {
+          const { data: assignmentData, error: assignmentError } = await (supabase as any)
+            .from("staff_branch_assignments")
+            .select("staff_id, branch_id, is_primary")
+            .in("staff_id", mapped.map((r: StaffRecord) => r.staff_id));
+          if (!assignmentError) {
+            const byStaff = new Map<string, string[]>();
+            (assignmentData || []).forEach((a: any) => {
+              const list = byStaff.get(a.staff_id) || [];
+              list.push(a.branch_id);
+              byStaff.set(a.staff_id, list);
+            });
+            mapped.forEach((r: StaffRecord) => { r.branchIds = byStaff.get(r.staff_id) || []; });
+          }
+        } catch {
+          // Ignore missing branch assignment table.
+        }
+      }
+      setRecords(mapped);
     }
     setTotalCount(countResult.count ?? 0);
     setLoading(false);
@@ -102,6 +144,9 @@ export function StaffProvider({ children }: { children: ReactNode }) {
       console.error("Failed to add staff record:", error);
       return { error: error.message || "Failed to add staff record" };
     }
+    if (record.primaryBranchId || (record.branchIds || []).length > 0) {
+      await syncBranchAssignments(record, user?.tenantId);
+    }
     setRecords((prev) => [...prev, record]);
     return {};
   };
@@ -114,6 +159,11 @@ export function StaffProvider({ children }: { children: ReactNode }) {
     if (error) {
       console.error("Failed to update staff record:", error);
       return { error };
+    }
+    if (updates.primaryBranchId !== undefined || updates.branchIds !== undefined) {
+      const existing = records.find((r) => r.staff_id === staffId) || ({ staff_id: staffId } as StaffRecord);
+      const merged = { ...existing, ...updates } as StaffRecord;
+      await syncBranchAssignments(merged, user?.tenantId);
     }
     setRecords((prev) =>
       prev.map((r) => (r.staff_id === staffId ? { ...r, ...updates } : r))
