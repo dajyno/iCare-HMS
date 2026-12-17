@@ -128,7 +128,10 @@ export default function StaffProfile() {
     );
   }
 
-  const isOwnProfile = user?.email === staff.email;
+  const isOwnProfile = !!user && (
+    (!!staff.authUserId && user.id === staff.authUserId) ||
+    (!!user.email && !!staff.email && user.email.toLowerCase() === staff.email.toLowerCase())
+  );
   const staffRole: string = mapPositionToRole(staff.position);
 
   const { data: auditLogs = [] } = useQuery({
@@ -155,7 +158,7 @@ export default function StaffProfile() {
       const dataUrl = ev.target?.result as string;
       setProfilePicture(dataUrl);
       await updateRecord(staff.staff_id, { profilePicture: dataUrl });
-      if (user?.email === staff.email) {
+      if (isOwnProfile) {
         localStorage.setItem("staff_profile_picture", dataUrl);
         window.dispatchEvent(
           new CustomEvent("profile-picture-updated", { detail: dataUrl })

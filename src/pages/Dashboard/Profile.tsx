@@ -1,4 +1,4 @@
-import { useState, useRef, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { adminSupabase } from "@/src/lib/adminSupabase";
@@ -57,12 +57,16 @@ const Profile = () => {
   const { data: staffRecord } = useQuery({
     queryKey: ["profile-staff", user?.id, user?.email],
     queryFn: async () => {
-      if (!user?.id) return null;
-      let { data } = await (adminSupabase as any)
-        .from("staff")
-        .select("*")
-        .eq("auth_user_id", user.id)
-        .maybeSingle();
+      if (!user?.id && !user?.email) return null;
+      let data: any = null;
+      if (user?.id) {
+        const res = await (adminSupabase as any)
+          .from("staff")
+          .select("*")
+          .eq("auth_user_id", user.id)
+          .maybeSingle();
+        data = res.data;
+      }
       if (!data && user?.email) {
         const { data: byEmail } = await (adminSupabase as any)
           .from("staff")
@@ -73,9 +77,26 @@ const Profile = () => {
       }
       return data as Record<string, any> | null;
     },
-    enabled: !!user?.id,
+    enabled: !!user?.id || !!user?.email,
     refetchOnWindowFocus: true,
   });
+
+  useEffect(() => {
+    const pic = (staffRecord as any)?.profile_picture;
+    if (pic) {
+      setProfilePicture(pic);
+      localStorage.setItem("staff_profile_picture", pic);
+    }
+  }, [(staffRecord as any)?.profile_picture, (staffRecord as any)?.staff_id]);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const pic = (e as CustomEvent).detail || "";
+      setProfilePicture(pic);
+    };
+    window.addEventListener("profile-picture-updated", handler as EventListener);
+    return () => window.removeEventListener("profile-picture-updated", handler as EventListener);
+  }, []);
 
   const profileRole = user?.role || (staffRecord?.position
     ? mapPositionToRole(staffRecord.position)
@@ -109,18 +130,33 @@ const Profile = () => {
       setProfilePicture(dataUrl);
       localStorage.setItem("staff_profile_picture", dataUrl);
       window.dispatchEvent(new CustomEvent("profile-picture-updated", { detail: dataUrl }));
-      if (user?.id) {
-        const { data: staffRow } = await (adminSupabase as any)
-          .from("staff")
-          .select("staff_id")
-          .eq("auth_user_id", user.id)
-          .maybeSingle();
-        if (staffRow) {
+
+      try {
+        let staffRow: any = null;
+        if (user?.id) {
+          const { data } = await (adminSupabase as any)
+            .from("staff")
+            .select("staff_id")
+            .eq("auth_user_id", user.id)
+            .maybeSingle();
+          staffRow = data;
+        }
+        if (!staffRow && user?.email) {
+          const { data } = await (adminSupabase as any)
+            .from("staff")
+            .select("staff_id")
+            .eq("email", user.email)
+            .maybeSingle();
+          staffRow = data;
+        }
+        if (staffRow?.staff_id) {
           await (adminSupabase as any)
             .from("staff")
             .update({ profile_picture: dataUrl })
             .eq("staff_id", staffRow.staff_id);
         }
+      } catch (err) {
+        console.error("Failed to persist profile picture:", err);
       }
     };
     reader.readAsDataURL(file);
