@@ -18,10 +18,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useStaff } from "./StaffContext";
+import { useBranch } from "@/src/context/BranchContext";
 import { useCheckSeatLimit } from "@/src/hooks/useSeatLimit";
 import UpgradeSubscriptionModal from "@/src/components/UpgradeSubscriptionModal";
 import type { StaffRecord } from "./types";
 import { DEPARTMENT_CATEGORIES, getPositionsForDepartment, CLINICIAN_POSITIONS } from "./data";
+import { toast } from "sonner";
 
 interface Props {
   open: boolean;
@@ -30,6 +32,7 @@ interface Props {
 
 export default function AddStaffModal({ open, onClose }: Props) {
   const { addRecord } = useStaff();
+  const { branches, activeBranches, multiBranchEnabled } = useBranch();
   const checkSeatLimit = useCheckSeatLimit();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [firstName, setFirstName] = useState("");
@@ -41,18 +44,24 @@ export default function AddStaffModal({ open, onClose }: Props) {
   const [gender, setGender] = useState("");
   const [address, setAddress] = useState("");
   const [position, setPosition] = useState("");
+  const [primaryBranchId, setPrimaryBranchId] = useState("");
+  const [additionalBranchIds, setAdditionalBranchIds] = useState<string[]>([]);
   const [portalContainer, setPortalContainer] = useState<HTMLElement | undefined>(undefined);
 
   useEffect(() => {
     if (open) {
       const el = document.querySelector<HTMLElement>('[data-slot="dialog-content"]');
       setPortalContainer(el?.parentElement ?? undefined);
+      const defaultBranch = activeBranches.find((b) => b.isDefault) || activeBranches[0];
+      setPrimaryBranchId(defaultBranch?.id || "");
+      setAdditionalBranchIds([]);
     } else {
       setPortalContainer(undefined);
     }
-  }, [open]);
+  }, [open, activeBranches]);
 
   const positionOptions = department ? getPositionsForDepartment(department) : [];
+  const branchSupportReady = branches.length > 0;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -79,9 +88,16 @@ export default function AddStaffModal({ open, onClose }: Props) {
       canLogin: false,
       password: "",
       profilePicture: "",
+      ...(branchSupportReady
+        ? { primaryBranchId: primaryBranchId || null, branchIds: additionalBranchIds }
+        : {}),
     };
 
-    await addRecord(newRecord);
+    const { error } = await addRecord(newRecord);
+    if (error) {
+      toast.error(typeof error === "string" ? error : error?.message || "Failed to add staff record");
+      return;
+    }
     setFirstName("");
     setLastName("");
     setEmail("");
@@ -91,6 +107,9 @@ export default function AddStaffModal({ open, onClose }: Props) {
     setGender("");
     setAddress("");
     setPosition("");
+    setPrimaryBranchId("");
+    setAdditionalBranchIds([]);
+    toast.success("Staff record added");
     onClose();
   };
 
@@ -228,6 +247,57 @@ export default function AddStaffModal({ open, onClose }: Props) {
               className="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-base transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 resize-none"
             />
           </div>
+
+          {branchSupportReady && multiBranchEnabled && activeBranches.length > 0 && (
+            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="aprimarybranch">Primary Branch</Label>
+                <select
+                  id="aprimarybranch"
+                  value={primaryBranchId}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPrimaryBranchId(next);
+                    setAdditionalBranchIds((prev) => prev.filter((id) => id !== next));
+                  }}
+                  className="h-10 w-full rounded-lg border border-input bg-white px-3 text-sm outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100"
+                >
+                  <option value="">Select a branch...</option>
+                  {activeBranches.map((branch) => (
+                    <option key={branch.id} value={branch.id}>
+                      {branch.name} ({branch.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {activeBranches.length > 1 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-slate-700">Additional Branches</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {activeBranches
+                      .filter((branch) => branch.id !== primaryBranchId)
+                      .map((branch) => (
+                        <label key={branch.id} className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={additionalBranchIds.includes(branch.id)}
+                            onChange={(e) => {
+                              setAdditionalBranchIds((prev) =>
+                                e.target.checked
+                                  ? [...new Set([...prev, branch.id])]
+                                  : prev.filter((id) => id !== branch.id)
+                              );
+                            }}
+                            className="rounded border-slate-300 text-sky-600"
+                          />
+                          {branch.name}
+                        </label>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </form>
 
         <DialogFooter>

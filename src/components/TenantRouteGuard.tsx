@@ -5,6 +5,7 @@ import { supabase, toCamel, setCurrentTenantId } from "../lib/supabase";
 import { useAuth } from "../context/AuthContext";
 import { useGlobalSettings } from "../context/GlobalSettingsContext";
 import { useTenant } from "../context/TenantContext";
+import { BranchProvider } from "../context/BranchContext";
 import { findModuleForPath } from "../lib/moduleAccess";
 import type { Tenant } from "../types/tenant";
 import DashboardLayout from "../layouts/DashboardLayout";
@@ -139,13 +140,19 @@ const TenantRouteGuard: React.FC = () => {
   const lockedModule = findModuleForPath(location.pathname);
   if (lockedModule && !effectiveAllowedModules.includes(lockedModule)) {
     return (
-      <DashboardLayout>
-        <ModuleLockedPage moduleName={lockedModule} />
-      </DashboardLayout>
+      <BranchProvider>
+        <DashboardLayout>
+          <ModuleLockedPage moduleName={lockedModule} />
+        </DashboardLayout>
+      </BranchProvider>
     );
   }
 
-  return <DashboardLayout><Outlet /></DashboardLayout>;
+  return (
+    <BranchProvider>
+      <DashboardLayout><Outlet /></DashboardLayout>
+    </BranchProvider>
+  );
 };
 
 export default TenantRouteGuard;

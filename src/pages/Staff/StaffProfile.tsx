@@ -45,6 +45,7 @@ import { saveCustomAccount, removeCustomAccount } from "@/src/lib/accountsStore"
 import { useCheckSeatLimit } from "@/src/hooks/useSeatLimit";
 import UpgradeSubscriptionModal from "@/src/components/UpgradeSubscriptionModal";
 import { useStaff } from "./StaffContext";
+import { useBranch } from "@/src/context/BranchContext";
 import { DEPARTMENT_CATEGORIES, getPositionsForDepartment, CLINICIAN_POSITIONS, mapPositionToRole } from "./data";
 import { toast } from "sonner";
 
@@ -78,12 +79,14 @@ export default function StaffProfile() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { records, updateRecord, deleteRecord } = useStaff();
+  const { branches, activeBranches, multiBranchEnabled } = useBranch();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const checkSeatLimit = useCheckSeatLimit();
 
   const staff = records.find((r) => r.staff_id === id);
+  const branchSupportReady = branches.length > 0;
 
   const [name, setName] = useState("");
   const [position, setPosition] = useState("");
@@ -96,6 +99,8 @@ export default function StaffProfile() {
   const [canLogin, setCanLogin] = useState(false);
   const [password, setPassword] = useState("");
   const [availabilityStatus, setAvailabilityStatus] = useState("");
+  const [primaryBranchId, setPrimaryBranchId] = useState("");
+  const [additionalBranchIds, setAdditionalBranchIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (staff) {
@@ -110,26 +115,16 @@ export default function StaffProfile() {
       setCanLogin(staff.canLogin);
       setPassword(staff.password);
       setAvailabilityStatus(staff.availability_status);
+      setPrimaryBranchId(staff.primaryBranchId || "");
+      setAdditionalBranchIds((staff.branchIds || []).filter((id) => id !== staff.primaryBranchId));
     }
   }, [staff?.staff_id]);
 
-  if (!staff) {
-    return (
-      <div className="text-center py-24">
-        <p className="text-lg text-slate-500">Staff member not found</p>
-        <Button
-          onClick={() => navigate(`/${hospital_slug}/staff`)}
-          variant="outline"
-          className="mt-4"
-        >
-          Back to Staff Roster
-        </Button>
-      </div>
-    );
-  }
-
-  const isOwnProfile = user?.email === staff.email;
-  const staffRole: string = mapPositionToRole(staff.position);
+  useEffect(() => {
+    if (!staff || primaryBranchId || activeBranches.length === 0) return;
+    const fallback = activeBranches.find((b) => b.isDefault) || activeBranches[0];
+    setPrimaryBranchId(fallback.id);
+  }, [activeBranches, primaryBranchId, staff?.staff_id]);
 
   const { data: auditLogs = [] } = useQuery({
     queryKey: ["staff-audit-logs", staff?.authUserId],
@@ -147,6 +142,27 @@ export default function StaffProfile() {
     enabled: !!staff?.authUserId,
   });
 
+  if (!staff) {
+    return (
+      <div className="text-center py-24">
+        <p className="text-lg text-slate-500">Staff member not found</p>
+        <Button
+          onClick={() => navigate(`/${hospital_slug}/staff`)}
+          variant="outline"
+          className="mt-4"
+        >
+          Back to Staff Roster
+        </Button>
+      </div>
+    );
+  }
+
+  const isOwnProfile = !!user && (
+    (!!staff.authUserId && user.id === staff.authUserId) ||
+    (!!user.email && !!staff.email && user.email.toLowerCase() === staff.email.toLowerCase())
+  );
+  const staffRole: string = mapPositionToRole(staff.position);
+
   const handlePictureUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -155,7 +171,7 @@ export default function StaffProfile() {
       const dataUrl = ev.target?.result as string;
       setProfilePicture(dataUrl);
       await updateRecord(staff.staff_id, { profilePicture: dataUrl });
-      if (user?.email === staff.email) {
+      if (isOwnProfile) {
         localStorage.setItem("staff_profile_picture", dataUrl);
         window.dispatchEvent(
           new CustomEvent("profile-picture-updated", { detail: dataUrl })
@@ -177,6 +193,9 @@ export default function StaffProfile() {
       phone,
       profilePicture,
       is_clinician: CLINICIAN_POSITIONS.includes(position),
+      ...(branchSupportReady
+        ? { primaryBranchId: primaryBranchId || null, branchIds: additionalBranchIds }
+        : {}),
     });
     if (saveError) {
       toast.error("Failed to save staff details");
@@ -319,6 +338,12 @@ export default function StaffProfile() {
     navigate(`/${hospital_slug}/staff`);
   };
 
+  const currentPrimaryBranchId = staff.primaryBranchId || "";
+  const currentAdditionalBranchIds = (staff.branchIds || []).filter((id) => id !== staff.primaryBranchId);
+  const branchChanged =
+    primaryBranchId !== currentPrimaryBranchId ||
+    JSON.stringify([...additionalBranchIds].sort()) !== JSON.stringify([...currentAdditionalBranchIds].sort());
+
   const changed =
     name !== staff.name ||
     position !== staff.position ||
@@ -327,7 +352,8 @@ export default function StaffProfile() {
     address !== staff.address ||
     email !== staff.email ||
     phone !== staff.phone ||
-    profilePicture !== staff.profilePicture;
+    profilePicture !== staff.profilePicture ||
+    branchChanged;
 
   const settingsChanged =
     canLogin !== staff.canLogin ||
@@ -531,6 +557,60 @@ export default function StaffProfile() {
                     className="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-base transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 resize-none"
                   />
                 </div>
+
+                {branchSupportReady && multiBranchEnabled && activeBranches.length > 0 && (
+                  <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-800">Branch Assignment</p>
+                      <p className="text-xs text-slate-500">Choose this staff member's primary location and any additional locations.</p>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="edPrimaryBranch">Primary Branch</Label>
+                      <select
+                        id="edPrimaryBranch"
+                        value={primaryBranchId}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setPrimaryBranchId(next);
+                          setAdditionalBranchIds((prev) => prev.filter((id) => id !== next));
+                        }}
+                        className="h-10 w-full sm:w-72 rounded-lg border border-input bg-white px-3 text-sm outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100"
+                      >
+                        {activeBranches.map((branch) => (
+                          <option key={branch.id} value={branch.id}>
+                            {branch.name} ({branch.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {activeBranches.length > 1 && (
+                      <div className="space-y-1.5">
+                        <p className="text-xs font-medium text-slate-700">Additional Branches</p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {activeBranches
+                            .filter((branch) => branch.id !== primaryBranchId)
+                            .map((branch) => (
+                              <label key={branch.id} className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={additionalBranchIds.includes(branch.id)}
+                                  onChange={(e) => {
+                                    setAdditionalBranchIds((prev) =>
+                                      e.target.checked
+                                        ? [...new Set([...prev, branch.id])]
+                                        : prev.filter((id) => id !== branch.id)
+                                    );
+                                  }}
+                                  className="rounded border-slate-300 text-sky-600"
+                                />
+                                {branch.name}
+                              </label>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100">
                   <span className="text-xs text-slate-400">

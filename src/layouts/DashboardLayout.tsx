@@ -4,6 +4,7 @@ import { motion } from "motion/react";
 import { useAuth } from "../context/AuthContext";
 import { useGlobalSettings } from "../context/GlobalSettingsContext";
 import { supabase } from "@/src/lib/supabase";
+import { adminSupabase } from "@/src/lib/adminSupabase";
 import {
   LayoutDashboard,
   Users,
@@ -30,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import NotificationBell from "@/src/components/NotificationBell";
 import BottomNav from "@/src/components/BottomNav";
+import BranchSelector from "@/src/components/BranchSelector";
 
 const navEntrance = {
   hidden: { opacity: 0, y: 8 },
@@ -255,6 +257,40 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
       window.removeEventListener("profile-picture-updated", handler as EventListener);
   }, []);
 
+  useEffect(() => {
+    if (!user?.id && !user?.email) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        let row: any = null;
+        if (user?.id) {
+          const { data } = await (adminSupabase as any)
+            .from("staff")
+            .select("profile_picture")
+            .eq("auth_user_id", user.id)
+            .maybeSingle();
+          row = data;
+        }
+        if (!row?.profile_picture && user?.email) {
+          const { data } = await (adminSupabase as any)
+            .from("staff")
+            .select("profile_picture")
+            .eq("email", user.email)
+            .maybeSingle();
+          row = data || row;
+        }
+        const pic = row?.profile_picture || "";
+        if (!cancelled && pic) {
+          setProfilePic(pic);
+          localStorage.setItem("staff_profile_picture", pic);
+        }
+      } catch {
+        // localStorage fallback already applied
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [user?.id, user?.email]);
+
   return (
     <div className="flex h-screen bg-slate-50 font-sans text-slate-900 overflow-hidden">
       {/* Sidebar */}
@@ -388,6 +424,7 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </Sheet>
 
           <div className="flex items-center gap-3 sm:gap-6 flex-1 sm:flex-none sm:ml-auto">
+            <BranchSelector />
             <div className="relative flex-1 sm:flex-none" ref={searchRef}>
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 z-10" />
               <input
