@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { supabase, getCurrentTenantId, toCamel } from "../lib/supabase";
+import { useQueryClient } from "@tanstack/react-query";
+import { supabase, getCurrentTenantId, setBranchScope, toCamel, checkBranchScopeSchema } from "../lib/supabase";
 import { useAuth } from "./AuthContext";
 import { useTenant } from "./TenantContext";
 import type { Branch } from "../types/branch";
@@ -14,8 +15,10 @@ interface BranchContextType {
   loading: boolean;
   error: string | null;
   multiBranchEnabled: boolean;
+  branchSystemReady: boolean;
   canViewAllBranches: boolean;
   setCurrentBranchId: (id: string) => void;
+  canWrite: boolean;
   refreshBranches: () => Promise<void>;
   createBranch: (input: Omit<Branch, "id" | "tenantId" | "isActive" | "isDefault" | "createdAt" | "updatedAt"> & { isDefault?: boolean }) => Promise<{ error?: string }>;
   updateBranch: (id: string, updates: Partial<Branch>) => Promise<{ error?: string }>;
@@ -28,9 +31,11 @@ const branchStorageKey = (tenantId: string, userId?: string) => `icare_branch_${
 export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const { user } = useAuth();
   const { tenant, effectiveAllowedModules } = useTenant();
+  const queryClient = useQueryClient();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [schemaReady, setSchemaReady] = useState(false);
   const [currentBranchId, setCurrentBranchIdState] = useState<string>(ALL_BRANCHES);
 
   const multiBranchEnabled = effectiveAllowedModules.includes("multi_branch");
@@ -40,6 +45,7 @@ export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     const tenantId = tenant?.tenantId || getCurrentTenantId();
     if (!tenantId) {
       setBranches([]);
+      setSchemaReady(false);
       return;
     }
     setLoading(true);
@@ -58,17 +64,22 @@ export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       }
       const mapped = ((data || []) as any[]).map((row) => toCamel(row) as Branch);
       setBranches(mapped);
+      const ready = await checkBranchScopeSchema(true);
+      setSchemaReady(ready);
 
       const key = branchStorageKey(tenantId, user?.id);
       const stored = localStorage.getItem(key);
       const active = mapped.filter((b) => b.isActive);
       const storedValid = stored === ALL_BRANCHES || active.some((b) => b.id === stored);
       const fallback = canViewAllBranches ? ALL_BRANCHES : (active.find((b) => b.isDefault) || active[0])?.id || ALL_BRANCHES;
-      const next = storedValid && (stored !== ALL_BRANCHES || canViewAllBranches) ? stored : fallback;
+      const next = !ready
+        ? ALL_BRANCHES
+        : storedValid && (stored !== ALL_BRANCHES || canViewAllBranches) ? stored : fallback;
       setCurrentBranchIdState(next);
       localStorage.setItem(key, next);
     } catch (err: any) {
       setBranches([]);
+      setSchemaReady(false);
       setError(err?.message || "Failed to load branches.");
     } finally {
       setLoading(false);
@@ -143,6 +154,36 @@ export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     () => activeBranches.find((b) => b.id === currentBranchId) || null,
     [activeBranches, currentBranchId]
   );
+  const defaultBranch = useMemo(
+    () => activeBranches.find((b) => b.isDefault) || activeBranches[0] || null,
+    [activeBranches]
+  );
+  const branchSystemReady = multiBranchEnabled && branches.length > 0 && schemaReady;
+  const isAllBranches = currentBranchId === ALL_BRANCHES;
+  const readAll = branchSystemReady && isAllBranches && canViewAllBranches;
+  const effectiveBranchId = isAllBranches && canViewAllBranches
+    ? null
+    : isAllBranches
+      ? defaultBranch?.id || null
+      : currentBranchId;
+  const writeBranchId = branchSystemReady ? effectiveBranchId : null;
+  const canWrite = !branchSystemReady || !readAll;
+
+  useEffect(() => {
+    setBranchScope({
+      enabled: branchSystemReady,
+      branchId: effectiveBranchId,
+      readAll,
+      writeBranchId,
+      schemaReady,
+    });
+  }, [branchSystemReady, effectiveBranchId, readAll, writeBranchId, schemaReady]);
+
+  useEffect(() => {
+    void queryClient.invalidateQueries();
+  }, [currentBranchId, branchSystemReady, tenant?.tenantId, queryClient]);
+
+  useEffect(() => () => setBranchScope({ enabled: false, branchId: null, readAll: true, writeBranchId: null, schemaReady: false }), []);
 
   const value = useMemo<BranchContextType>(() => ({
     branches,
@@ -152,12 +193,14 @@ export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     loading,
     error,
     multiBranchEnabled,
+    branchSystemReady,
     canViewAllBranches,
     setCurrentBranchId,
+    canWrite,
     refreshBranches,
     createBranch,
     updateBranch,
-  }), [branches, activeBranches, currentBranchId, currentBranch, loading, error, multiBranchEnabled, canViewAllBranches, setCurrentBranchId, refreshBranches, createBranch, updateBranch]);
+  }), [branches, activeBranches, currentBranchId, currentBranch, loading, error, multiBranchEnabled, branchSystemReady, canViewAllBranches, setCurrentBranchId, canWrite, refreshBranches, createBranch, updateBranch]);
 
   return <BranchContext.Provider value={value}>{children}</BranchContext.Provider>;
 };
@@ -167,5 +210,12 @@ export const useBranch = () => {
   if (!context) throw new Error("useBranch must be used within BranchProvider");
   return context;
 };
+
+export function useBranchWriteGuard() {
+  const { canWrite } = useBranch();
+  return () => {
+    if (!canWrite) throw new Error("All Branches is a read-only overview. Select a specific branch before making changes.");
+  };
+}
 
 export { ALL_BRANCHES };

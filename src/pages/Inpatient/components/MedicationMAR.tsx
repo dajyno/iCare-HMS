@@ -19,7 +19,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { supabase } from "@/src/lib/supabase";
+import { useQueryClient } from "@tanstack/react-query";
+import { useBranch, ALL_BRANCHES } from "@/src/context/BranchContext";
+import { adjustBranchMedicationStock } from "@/src/lib/branchStock";
 import type {
   ActiveAdmission,
   MedicationSchedule,
@@ -48,6 +50,7 @@ const AdministrationBlock = ({
   assigned,
   onSingleClick,
   onDoubleClick,
+  disabled = false,
 }: {
   slot: string;
   log?: AdministrationLogEntry;
@@ -55,6 +58,7 @@ const AdministrationBlock = ({
   assigned: boolean;
   onSingleClick: (drugId: string, slot: string) => void;
   onDoubleClick: (drugId: string, slot: string) => void;
+  disabled?: boolean;
 }) => {
   if (!assigned) {
     return <div className="w-full h-9" />;
@@ -70,6 +74,7 @@ const AdministrationBlock = ({
     <button
       onClick={() => onSingleClick(drugId, slot)}
       onDoubleClick={() => onDoubleClick(drugId, slot)}
+      disabled={disabled}
       className={cn(
         "w-full h-9 rounded-md border text-[10px] font-bold tracking-tight transition-all cursor-pointer flex items-center justify-center",
         styles[status]
@@ -148,6 +153,8 @@ const MedicationMAR = ({
     mode: "administer" | "miss";
   } | null>(null);
   const [verifyNote, setVerifyNote] = useState("");
+  const queryClient = useQueryClient();
+  const { currentBranchId, canWrite, branchSystemReady } = useBranch();
 
   const allSlots =
     freq === "Custom" ? customSlots : FREQ_PRESETS[freq]?.slots ?? [];
@@ -173,6 +180,7 @@ const MedicationMAR = ({
   }, [drugQuery, selectedDrug, searchMedications]);
 
   const openNewDialog = () => {
+    if (!canWrite) return;
     setEditingDrugId(null);
     setDrugQuery("");
     setSelectedDrug(null);
@@ -185,6 +193,7 @@ const MedicationMAR = ({
   };
 
   const openEditDialog = (med: MedicationSchedule) => {
+    if (!canWrite) return;
     setEditingDrugId(med.scheduleEntryId || med.drugId);
     setSelectedDrug({ drugId: med.drugId, name: med.name, unitPrice: med.unitPrice || 150 });
     setDrugQuery(med.name);
@@ -201,7 +210,7 @@ const MedicationMAR = ({
   };
 
   const handleSaveSchedule = () => {
-    if (!selectedDrug || !freq || saving) return;
+    if (!selectedDrug || !freq || saving || !canWrite) return;
     setSaving(true);
     try {
       const slots =
@@ -243,6 +252,7 @@ const MedicationMAR = ({
 
   const handleSingleClick = useCallback(
     (drugId: string, slot: string) => {
+      if (!canWrite) return;
       const med = admission.medicationSchedule.find(
         (m) => m.drugId === drugId
       );
@@ -255,27 +265,33 @@ const MedicationMAR = ({
       setVerifyDialog({ drugId, slot, mode: "administer" });
       setVerifyNote("");
     },
-    [admission.medicationSchedule]
+    [admission.medicationSchedule, canWrite]
   );
 
   const handleDoubleClick = useCallback(
     (drugId: string, slot: string) => {
+      if (!canWrite) return;
       setVerifyDialog({ drugId, slot, mode: "miss" });
       setVerifyNote("");
     },
-    []
+    [canWrite]
   );
 
   const handleVerifySubmit = async () => {
-    if (!verifyDialog) return;
+    if (!verifyDialog || !canWrite) return;
     const { drugId, slot, mode } = verifyDialog;
 
     if (mode === "administer") {
-      // Decrement stock
       const med = admission.medicationSchedule.find((m) => m.drugId === drugId);
       const doseQty = med?.quantity ?? 1;
       try {
-        await supabase.rpc("decrement_stock", { med_id: drugId, qty: doseQty });
+        await adjustBranchMedicationStock(
+          drugId,
+          -doseQty,
+          currentBranchId === ALL_BRANCHES ? null : currentBranchId,
+          branchSystemReady
+        );
+        queryClient.invalidateQueries({ queryKey: ["pharmacy-inventory"] });
       } catch (err) {
         console.warn("Failed to decrement medication stock:", err);
       }
@@ -290,9 +306,10 @@ const MedicationMAR = ({
 
   const handleDeleteMedication = useCallback(
     (drugId: string) => {
+      if (!canWrite) return;
       onRemoveMedication(drugId);
     },
-    [onRemoveMedication]
+    [onRemoveMedication, canWrite]
   );
 
   const meds = admission.medicationSchedule;
@@ -331,7 +348,9 @@ const MedicationMAR = ({
             <Button
               size="sm"
               onClick={openNewDialog}
+              disabled={!canWrite}
               className="gap-1.5"
+              title={!canWrite ? "All Branches is a read-only overview." : undefined}
             >
               <Plus className="w-3.5 h-3.5" />
               Assign Medication
@@ -389,6 +408,7 @@ const MedicationMAR = ({
                             assigned={assigned}
                             onSingleClick={handleSingleClick}
                             onDoubleClick={handleDoubleClick}
+                            disabled={!canWrite}
                           />
                         </td>
                       );
@@ -397,15 +417,17 @@ const MedicationMAR = ({
                       <div className="flex items-center justify-center gap-1">
                         <button
                           onClick={() => openEditDialog(med)}
-                          className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-sky-600 transition-colors"
-                          title="Edit medication"
+                          disabled={!canWrite}
+                          className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-sky-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={!canWrite ? "All Branches is a read-only overview." : "Edit medication"}
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => handleDeleteMedication(med.drugId)}
-                          className="p-1 rounded hover:bg-red-50 text-slate-400 hover:text-red-600 transition-colors"
-                          title="Delete medication"
+                          disabled={!canWrite}
+                          className="p-1 rounded hover:bg-red-50 text-slate-400 hover:text-red-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={!canWrite ? "All Branches is a read-only overview." : "Delete medication"}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

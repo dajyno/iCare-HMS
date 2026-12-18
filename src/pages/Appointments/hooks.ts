@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase, toCamel } from "@/src/lib/supabase";
+import { useBranchWriteGuard } from "@/src/context/BranchContext";
 import { logAudit } from "@/src/lib/auditLogger";
 import type { Appointment, AppointmentStatus } from "@/src/lib/types";
 import { computeTotalWithVat } from "../Billing/billingTypes";
@@ -124,6 +125,7 @@ export function usePatients(query: string) {
 
 export function useCreateAppointment() {
   const queryClient = useQueryClient();
+  const assertBranchWritable = useBranchWriteGuard();
   return useMutation({
     mutationFn: async (data: {
       patientId: string;
@@ -133,6 +135,7 @@ export function useCreateAppointment() {
       reason: string;
       status: AppointmentStatus;
     }) => {
+      assertBranchWritable();
       const { error } = await (supabase as any).from("appointments").insert({
         patient_id: data.patientId,
         doctor_id: data.doctorId,
@@ -154,6 +157,7 @@ export function useCreateAppointment() {
 
 export function useUpdateAppointment() {
   const queryClient = useQueryClient();
+  const assertBranchWritable = useBranchWriteGuard();
   return useMutation({
     mutationFn: async (data: {
       id: string;
@@ -174,6 +178,7 @@ export function useUpdateAppointment() {
       if (data.invoiceAmount !== undefined) payload.invoice_amount = data.invoiceAmount;
       if (data.notes !== undefined) payload.notes = data.notes;
 
+      assertBranchWritable();
       console.log("[useUpdateAppointment] payload:", payload, "id:", data.id);
       const { error } = await (supabase as any)
         .from("appointments")
@@ -192,8 +197,10 @@ export function useUpdateAppointment() {
 
 export function useDeleteAppointment() {
   const queryClient = useQueryClient();
+  const assertBranchWritable = useBranchWriteGuard();
   return useMutation({
     mutationFn: async (id: string) => {
+      assertBranchWritable();
       const { error } = await (supabase as any).from("appointments").delete().eq("id", id);
       if (error) throw error;
     },

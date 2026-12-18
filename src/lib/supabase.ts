@@ -28,48 +28,211 @@ export function getCurrentTenantId(): string | null {
 // Tables that should NOT receive automatic tenant filtering
 const SKIP_TENANT_TABLES = new Set<string>();
 
-/** Wraps a query builder in a nested Proxy that auto-adds tenant_id filtering. */
+/**
+ * Tables whose rows belong to a physical branch.
+ *
+ * Keep this list in sync with the branch migration. Tables that are global
+ * catalog/config data, or whose branch relationship is expressed differently
+ * (staff, branch_inventory), are intentionally excluded.
+ */
+export const BRANCH_SCOPED_TABLES = new Set<string>([
+  "appointments",
+  "consultations",
+  "vital_signs",
+  "prescriptions",
+  "prescription_items",
+  "lab_tests",
+  "lab_requests",
+  "lab_results",
+  "invoices",
+  "invoice_items",
+  "payments",
+  "suppliers",
+  "purchase_orders",
+  "purchase_order_items",
+  "wards",
+  "beds",
+  "admissions",
+  "discharges",
+  "radiology_categories",
+  "radiology_exams",
+  "radiology_requests",
+  "radiology_results",
+  "audit_logs",
+  "notifications",
+  "patients",
+  "accounting_income",
+  "accounting_expenses",
+  "bank_accounts",
+  "reconciliation_sessions",
+  "reconciliation_entries",
+  "inpatient_vitals",
+  "inpatient_medication_schedules",
+  "inpatient_fluid_entries",
+  "inpatient_clinical_notes",
+  "messages",
+  "message_conversations",
+  "message_participants",
+]);
+
+/**
+ * Writes that remain valid while the All Branches overview is selected.
+ * Branch management and tenant/global settings are configuration, not
+ * operational branch data.
+ */
+const READ_ONLY_WRITE_BYPASS_TABLES = new Set<string>([
+  "branches",
+  "global_settings",
+  "users",
+  "tenants",
+  "notifications",
+]);
+
+interface BranchScope {
+  enabled: boolean;
+  branchId: string | null;
+  readAll: boolean;
+  writeBranchId: string | null;
+  schemaReady: boolean;
+}
+
+let _branchScope: BranchScope = {
+  enabled: false,
+  branchId: null,
+  readAll: true,
+  writeBranchId: null,
+  schemaReady: false,
+};
+
+let _branchSchemaProbe: Promise<boolean> | null = null;
+
+/**
+ * Detects whether the operational branch-scope migration has been applied.
+ * `patients.branch_id` is added by that migration, so it is a safe sentinel.
+ * Until it exists, branch scoping is disabled and the app keeps its previous
+ * tenant-wide behavior instead of issuing queries against missing columns.
+ */
+export async function checkBranchScopeSchema(force = false): Promise<boolean> {
+  if (!force && _branchSchemaProbe) return _branchSchemaProbe;
+  _branchSchemaProbe = (async () => {
+    try {
+      const response = await fetch("/api/branch-schema", { cache: "no-store" });
+      if (!response.ok) return false;
+      const result = await response.json();
+      return result?.ready === true;
+    } catch {
+      return false;
+    }
+  })();
+  const ready = await _branchSchemaProbe;
+  _branchScope.schemaReady = ready;
+  return ready;
+}
+
+export function setBranchScope(scope: Partial<BranchScope>) {
+  _branchScope = { ..._branchScope, ...scope };
+}
+
+export function getBranchScope(): BranchScope {
+  return { ..._branchScope };
+}
+
+function addBranchScopeArgs(args: any[]): any[] {
+  if (!Array.isArray(args) || args.length === 0) return args;
+  const data = args[0];
+  const branchId = _branchScope.writeBranchId;
+  if (!branchId) return args;
+  if (Array.isArray(data)) {
+    return [{ ...data, branch_id: branchId }, ...args.slice(1)];
+  }
+  if (data && typeof data === "object") {
+    return [{ ...data, branch_id: branchId }, ...args.slice(1)];
+  }
+  return args;
+}
+
+function assertBranchWritesAllowed(table: string) {
+  if (!_branchScope.enabled || !_branchScope.schemaReady) return;
+  if (_branchScope.readAll) {
+    if (READ_ONLY_WRITE_BYPASS_TABLES.has(table)) return;
+    throw new Error(`All Branches is a read-only overview. Select a specific branch before changing ${table}.`);
+  }
+  if (BRANCH_SCOPED_TABLES.has(table) && !_branchScope.writeBranchId) {
+    throw new Error(`Select a specific branch before changing ${table}.`);
+  }
+}
+
+/** Wraps a query builder in a nested Proxy that auto-adds tenant/branch filtering. */
 function addTenantFilter(table: string, builder: any): any {
-  if (!_currentTenantId || SKIP_TENANT_TABLES.has(table)) return builder;
+  const tenantId = _currentTenantId;
+  const branchScope = _branchScope;
+  const schemaReady = branchScope.enabled && branchScope.schemaReady;
+  const branchId = schemaReady && !branchScope.readAll ? branchScope.branchId : null;
+  const branchTable = schemaReady && BRANCH_SCOPED_TABLES.has(table);
+  const tenantActive = !!tenantId && !SKIP_TENANT_TABLES.has(table);
+  if (!tenantActive && !branchTable) return builder;
+
+  const scopedSelect = (...args: any[]) => {
+    let next = (builder as any).select(...args);
+    if (tenantId && !SKIP_TENANT_TABLES.has(table)) next = next.eq("tenant_id", tenantId);
+    if (branchId && branchTable) next = next.eq("branch_id", branchId);
+    return next;
+  };
 
   return new Proxy(builder, {
     get(bTarget, bProp, bReceiver) {
-      if (bProp === "select") {
-        return (...args: any[]) => (bTarget as any).select(...args).eq("tenant_id", _currentTenantId);
-      }
+      if (bProp === "select") return scopedSelect;
       if (bProp === "update") {
-        return (...args: any[]) => (bTarget as any).update(...args).eq("tenant_id", _currentTenantId);
+        assertBranchWritesAllowed(table);
+        return (...args: any[]) => {
+          let next = (bTarget as any).update(...args);
+          if (tenantId && !SKIP_TENANT_TABLES.has(table)) next = next.eq("tenant_id", tenantId);
+          if (branchId && branchTable) next = next.eq("branch_id", branchId);
+          return next;
+        };
       }
       if (bProp === "delete") {
-        return (...args: any[]) => (bTarget as any).delete(...args).eq("tenant_id", _currentTenantId);
+        assertBranchWritesAllowed(table);
+        return (...args: any[]) => {
+          let next = (bTarget as any).delete(...args);
+          if (tenantId && !SKIP_TENANT_TABLES.has(table)) next = next.eq("tenant_id", tenantId);
+          if (branchId && branchTable) next = next.eq("branch_id", branchId);
+          return next;
+        };
       }
       if (bProp === "insert") {
+        assertBranchWritesAllowed(table);
         return (...args: any[]) => {
-          const data = args[0];
-          if (Array.isArray(data)) {
-            return (bTarget as any).insert(data.map((item: any) => ({ ...item, tenant_id: _currentTenantId })), args[1]);
-          }
-          if (data && typeof data === "object") {
-            return (bTarget as any).insert({ ...data, tenant_id: _currentTenantId }, args[1]);
-          }
-          return (bTarget as any).insert(data, args[1]);
+          let nextArgs = args;
+          if (tenantId && !SKIP_TENANT_TABLES.has(table)) nextArgs = addTenantArgs(nextArgs, tenantId);
+          if (branchTable) nextArgs = addBranchScopeArgs(nextArgs);
+          return (bTarget as any).insert(...nextArgs);
         };
       }
       if (bProp === "upsert") {
+        assertBranchWritesAllowed(table);
         return (...args: any[]) => {
-          const data = args[0];
-          if (Array.isArray(data)) {
-            return (bTarget as any).upsert(data.map((item: any) => ({ ...item, tenant_id: _currentTenantId })), args[1]);
-          }
-          if (data && typeof data === "object") {
-            return (bTarget as any).upsert({ ...data, tenant_id: _currentTenantId }, args[1]);
-          }
-          return (bTarget as any).upsert(data, args[1]);
+          let nextArgs = args;
+          if (tenantId && !SKIP_TENANT_TABLES.has(table)) nextArgs = addTenantArgs(nextArgs, tenantId);
+          if (branchTable) nextArgs = addBranchScopeArgs(nextArgs);
+          return (bTarget as any).upsert(...nextArgs);
         };
       }
       return Reflect.get(bTarget, bProp, bReceiver);
     },
   });
+}
+
+function addTenantArgs(args: any[], tenantId: string): any[] {
+  if (!Array.isArray(args) || args.length === 0) return args;
+  const data = args[0];
+  if (Array.isArray(data)) {
+    return [{ ...data, tenant_id: tenantId }, ...args.slice(1)];
+  }
+  if (data && typeof data === "object") {
+    return [{ ...data, tenant_id: tenantId }, ...args.slice(1)];
+  }
+  return args;
 }
 
 export const supabase: any = new Proxy(rawSupabase, {

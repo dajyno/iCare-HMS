@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useStaff } from "./StaffContext";
+import { useBranchWriteGuard } from "@/src/context/BranchContext";
 import { POSITION_FILTERS, mapPositionToRole } from "./data";
 import AddStaffModal from "./AddStaffDrawer";
 import StaffUploadModal from "./StaffUploadModal";
@@ -44,6 +45,7 @@ const STATUS_STYLES: Record<string, string> = {
 const columnHelper = createColumnHelper<StaffRecord>();
 
 export default function StaffList() {
+  const assertBranchWritable = useBranchWriteGuard();
   const navigate = useNavigate();
   const { hospital_slug } = useParams();
   const { records, loading, page, pageSize, totalCount, setPage, setPageSize, updateRecord, refreshRecords } = useStaff();
@@ -82,6 +84,7 @@ export default function StaffList() {
   const DEFAULT_PASSWORD = "password";
 
   const enableLoginForStaff = async (staff: StaffRecord) => {
+    try { assertBranchWritable(); } catch (err: any) { return { error: err?.message || "Read-only" }; }
     if (!staff.email) return { error: "Missing email" };
     const role = mapPositionToRole(staff.position);
     const tenantId = getCurrentTenantId();
@@ -143,6 +146,7 @@ export default function StaffList() {
   };
 
   const toggleLogin = async (staff: StaffRecord) => {
+    try { assertBranchWritable(); } catch (err: any) { toast.error(err?.message || "Select a specific branch to make changes"); return; }
     if (bulkUpdating) return;
     try {
       setBulkUpdating(true);
@@ -196,6 +200,7 @@ export default function StaffList() {
   };
 
   const bulkSetLogin = async (enable: boolean) => {
+    try { assertBranchWritable(); } catch (err: any) { toast.error(err?.message || "Select a specific branch to make changes"); return; }
     const targets = filteredData.filter((r) => selectedIds.has(r.staff_id));
     if (targets.length === 0) {
       toast.error("Select at least one staff member.");

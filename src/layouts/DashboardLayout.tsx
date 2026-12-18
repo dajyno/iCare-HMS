@@ -24,6 +24,7 @@ import {
   Scan,
   Calculator,
   MessageSquare,
+  Lock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -32,6 +33,7 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import NotificationBell from "@/src/components/NotificationBell";
 import BottomNav from "@/src/components/BottomNav";
 import BranchSelector from "@/src/components/BranchSelector";
+import { useBranch, ALL_BRANCHES } from "@/src/context/BranchContext";
 
 const navEntrance = {
   hidden: { opacity: 0, y: 8 },
@@ -102,6 +104,8 @@ const SidebarGroup = ({ icon: Icon, label, children, currentPath, isOpen, onTogg
 };
 
 const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { canWrite, currentBranchId, multiBranchEnabled } = useBranch();
+  const allBranchesReadOnly = multiBranchEnabled && !canWrite && currentBranchId === ALL_BRANCHES;
   const { user, logout } = useAuth();
   const { settings } = useGlobalSettings();
   const location = useLocation();
@@ -478,6 +482,12 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
         {/* Content Area */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-8 focus:outline-none">
           <div className="max-w-full mx-auto space-y-6             pb-20 md:pb-12">
+            {allBranchesReadOnly && (
+              <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                <Lock className="w-4 h-4 shrink-0" />
+                All Branches is a read-only overview. Select a specific branch to make changes.
+              </div>
+            )}
             {children}
           </div>
         </div>

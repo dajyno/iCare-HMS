@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/src/lib/supabase";
+import { useBranch, ALL_BRANCHES, useBranchWriteGuard } from "@/src/context/BranchContext";
+import { upsertBranchMedicationStock } from "@/src/lib/branchStock";
 import {
   Dialog,
   DialogContent,
@@ -26,6 +28,10 @@ const EditItemDialog = ({
   onOpenChange: (open: boolean) => void;
 }) => {
   const queryClient = useQueryClient();
+  const { currentBranchId, branchSystemReady } = useBranch();
+  const assertBranchWritable = useBranchWriteGuard();
+  const branchStockReady = branchSystemReady;
+  const writeBranchId = currentBranchId === ALL_BRANCHES ? null : currentBranchId;
   const [packageType, setPackageType] = useState("");
   const [unitOfMeasurement, setUnitOfMeasurement] = useState("");
   const [unitsRemaining, setUnitsRemaining] = useState(0);
@@ -54,17 +60,32 @@ const EditItemDialog = ({
   const updateMutation = useMutation({
     mutationFn: async () => {
       if (!item) return;
+      assertBranchWritable();
+      const catalogUpdate: Record<string, any> = {
+        dosage_form: packageType,
+        unit_of_measurement: unitOfMeasurement,
+        unit_price: unitPrice,
+      };
+      if (!branchStockReady) {
+        catalogUpdate.quantity_in_stock = unitsRemaining;
+        catalogUpdate.reorder_level = reorderLevel;
+      }
       const { error } = await (supabase as any)
         .from("medications")
-        .update({
-          dosage_form: packageType,
-          unit_of_measurement: unitOfMeasurement,
-          quantity_in_stock: unitsRemaining,
-          reorder_level: reorderLevel,
-          unit_price: unitPrice,
-        })
+        .update(catalogUpdate)
         .eq("id", item.id);
       if (error) throw new Error(error.message || "Failed to update item");
+      if (branchStockReady) {
+        if (!writeBranchId) throw new Error("Select a specific branch before updating stock.");
+        const saved = await upsertBranchMedicationStock(writeBranchId, item.id, unitsRemaining, reorderLevel);
+        if (!saved) {
+          const { error: legacyError } = await (supabase as any)
+            .from("medications")
+            .update({ quantity_in_stock: unitsRemaining, reorder_level: reorderLevel })
+            .eq("id", item.id);
+          if (legacyError) throw new Error(legacyError.message || "Failed to update stock");
+        }
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["pharmacy-inventory"] });

@@ -208,6 +208,7 @@ model Medication {
   supplier         String?
   status           String             @default("available")
   prescriptionItems PrescriptionItem[]
+  branchInventory  BranchInventory[]
 }
 
 model LabTest {
@@ -327,6 +328,7 @@ model InventoryItem {
   status       String     @default("active")
   departmentId String?
   department   Department? @relation(fields: [departmentId], references: [id])
+  branchInventory BranchInventory[]
 }
 
 model Supplier {
@@ -544,6 +546,7 @@ model Branch {
   updatedAt DateTime @updatedAt
 
   staffAssignments StaffBranchAssignment[]
+  inventory        BranchInventory[]
 
   @@unique([tenantId, code])
 }
@@ -561,6 +564,25 @@ model StaffBranchAssignment {
   @@unique([staffId, branchId])
 }
 
+model BranchInventory {
+  id              String        @id @default(cuid())
+  tenantId        String
+  tenant          Tenant        @relation(fields: [tenantId], references: [tenantId])
+  branchId        String
+  branch          Branch        @relation(fields: [branchId], references: [id])
+  medicationId    String?
+  medication      Medication?   @relation(fields: [medicationId], references: [id])
+  inventoryItemId String?
+  inventoryItem   InventoryItem? @relation(fields: [inventoryItemId], references: [id])
+  quantity        Int           @default(0)
+  reorderLevel    Int           @default(0)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([branchId, medicationId], map: "branch_inventory_medication_unique")
+  @@unique([branchId, inventoryItemId], map: "branch_inventory_item_unique")
+}
+
 model Tenant {
   tenantId              String   @id // e.g., "T-CITY-04"
   hospitalName          String
@@ -576,6 +598,7 @@ model Tenant {
   updatedAt      DateTime @updatedAt
 
   branches           Branch[]
+  branchInventory    BranchInventory[]
   staffBranchAssignments StaffBranchAssignment[]
   users              User[]
   departments        Department[]

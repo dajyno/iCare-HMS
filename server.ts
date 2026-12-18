@@ -45,6 +45,24 @@ async function startServer() {
     ? createClient(supabaseUrl, serviceRoleKey)
     : null;
 
+  // ── Branch schema status (local dev; mirrors api/branch-schema.ts) ──
+
+  app.get("/api/branch-schema", async (_req: any, res: any) => {
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Cache-Control", "no-store");
+    if (!supabaseAdmin) return res.json({ ready: false });
+    try {
+      const { error } = await supabaseAdmin
+        .from("patients")
+        .select("id")
+        .eq("branch_id", "00000000-0000-0000-0000-000000000000")
+        .limit(1);
+      return res.json({ ready: !error });
+    } catch (err) {
+      return res.json({ ready: false });
+    }
+  });
+
   // ── Admin Login (local dev; mirrors api/admin-login.ts) ──
 
   app.post("/api/admin-login", async (req: any, res: any) => {
