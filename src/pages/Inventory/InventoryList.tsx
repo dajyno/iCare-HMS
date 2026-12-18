@@ -1,6 +1,8 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase, toCamel } from "@/src/lib/supabase";
+import { useBranch, ALL_BRANCHES } from "@/src/context/BranchContext";
+import { getAllBranchInventoryItemStockMap, getBranchInventoryItemStockMap } from "@/src/lib/branchStock";
 import { 
   Package, 
   Search, 
@@ -19,16 +21,34 @@ import { Input } from "@/components/ui/input";
 
 const InventoryList = () => {
   const [searchTerm, setSearchTerm] = useState("");
+  const { currentBranchId, branchSystemReady } = useBranch();
+  const branchStockReady = branchSystemReady;
+  const scopedBranchId = currentBranchId === ALL_BRANCHES ? null : currentBranchId;
 
   const { data: items, isLoading } = useQuery({
-    queryKey: ["inventory"],
+    queryKey: ["inventory", scopedBranchId ?? "all"],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("inventory_items")
         .select("*, supplier:suppliers(*)")
         .order("name", { ascending: true });
       if (error) throw error;
-      return toCamel(data);
+      const catalog = toCamel(data) as any[];
+      if (!branchStockReady) return catalog;
+
+      const stockMap = scopedBranchId
+        ? await getBranchInventoryItemStockMap(scopedBranchId)
+        : await getAllBranchInventoryItemStockMap();
+      if (!stockMap) return catalog;
+
+      return (catalog || []).map((item: any) => {
+        const stock = stockMap.get(item.id);
+        return {
+          ...item,
+          quantity: stock ? Number(stock.quantity ?? 0) : 0,
+          reorderLevel: stock ? Number((stock as any).reorderLevel ?? (stock as any).reorder_level ?? 0) : 0,
+        };
+      });
     },
   });
 

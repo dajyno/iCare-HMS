@@ -3,6 +3,8 @@ import { supabase, toCamel } from "@/src/lib/supabase";
 import { adminSupabase } from "@/src/lib/adminSupabase";
 import { useAuth } from "@/src/context/AuthContext";
 import { useGlobalSettings } from "@/src/context/GlobalSettingsContext";
+import { useBranch, ALL_BRANCHES } from "@/src/context/BranchContext";
+import { getAllBranchMedicationStockRows, getBranchMedicationStockMap } from "@/src/lib/branchStock";
 import { toast } from "sonner";
 import type { AppNotification } from "@/src/lib/types";
 
@@ -47,6 +49,7 @@ function playNotificationChime() {
 export function useNotifications(active = false) {
   const { user } = useAuth();
   const { settings } = useGlobalSettings();
+  const { currentBranchId, branchSystemReady } = useBranch();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -204,6 +207,41 @@ export function useNotifications(active = false) {
   const checkLowStock = useCallback(async () => {
     if (!settings.lowStockAlerts || !user) return;
 
+    let lowStockMedicationIds: string[] | null = null;
+    if (branchSystemReady) {
+      try {
+        const stockRows = currentBranchId === ALL_BRANCHES
+          ? await getAllBranchMedicationStockRows()
+          : Array.from(((await getBranchMedicationStockMap(currentBranchId)) || new Map()).values());
+        if (stockRows !== null) {
+          lowStockMedicationIds = stockRows
+            .filter((row) => Number(row.quantity ?? 0) <= Number((row as any).reorderLevel ?? row.reorder_level ?? 0))
+            .map((row) => row.medication_id)
+            .filter((id): id is string => !!id);
+        }
+      } catch {
+        // Fall back to legacy medication stock fields.
+      }
+    }
+
+    if (lowStockMedicationIds !== null) {
+      const uniqueIds = [...new Set(lowStockMedicationIds)];
+      if (uniqueIds.length === 0) return;
+      const { data: meds } = await supabase
+        .from("medications")
+        .select("id, name")
+        .in("id", uniqueIds.slice(0, 1000));
+      const names = ((meds || []) as any[]).slice(0, 5).map((m) => m.name).join(", ");
+      const more = uniqueIds.length > 5 ? ` and ${uniqueIds.length - 5} more` : "";
+      ensureNotification(
+        "Low Stock Alert",
+        `${uniqueIds.length} item${uniqueIds.length !== 1 ? "s" : ""} below reorder level: ${names}${more}`,
+        "Warning",
+        "/pharmacy/inventory"
+      );
+      return;
+    }
+
     const { data: meds, error } = await supabase
       .from("medications")
       .select("id, name, quantity_in_stock, reorder_level")
@@ -211,22 +249,21 @@ export function useNotifications(active = false) {
 
     if (error || !meds) return;
 
-    const lowStock = (meds as any[]).filter(
+    const legacyLowStock = (meds as any[]).filter(
       (m) => m.quantity_in_stock <= m.reorder_level
     );
+    if (legacyLowStock.length === 0) return;
 
-    if (lowStock.length === 0) return;
-
-    const names = lowStock.slice(0, 5).map((m) => m.name).join(", ");
-    const more = lowStock.length > 5 ? ` and ${lowStock.length - 5} more` : "";
+    const names = legacyLowStock.slice(0, 5).map((m) => m.name).join(", ");
+    const more = legacyLowStock.length > 5 ? ` and ${legacyLowStock.length - 5} more` : "";
 
     ensureNotification(
       "Low Stock Alert",
-      `${lowStock.length} item${lowStock.length !== 1 ? "s" : ""} below reorder level: ${names}${more}`,
+      `${legacyLowStock.length} item${legacyLowStock.length !== 1 ? "s" : ""} below reorder level: ${names}${more}`,
       "Warning",
       "/pharmacy/inventory"
     );
-  }, [settings.lowStockAlerts, user, ensureNotification]);
+  }, [settings.lowStockAlerts, user, ensureNotification, branchSystemReady, currentBranchId]);
 
   useEffect(() => {
     if (!user) {

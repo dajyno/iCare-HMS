@@ -45,7 +45,7 @@ import { saveCustomAccount, removeCustomAccount } from "@/src/lib/accountsStore"
 import { useCheckSeatLimit } from "@/src/hooks/useSeatLimit";
 import UpgradeSubscriptionModal from "@/src/components/UpgradeSubscriptionModal";
 import { useStaff } from "./StaffContext";
-import { useBranch } from "@/src/context/BranchContext";
+import { useBranch, useBranchWriteGuard } from "@/src/context/BranchContext";
 import { DEPARTMENT_CATEGORIES, getPositionsForDepartment, CLINICIAN_POSITIONS, mapPositionToRole } from "./data";
 import { toast } from "sonner";
 
@@ -80,6 +80,7 @@ export default function StaffProfile() {
   const { user } = useAuth();
   const { records, updateRecord, deleteRecord } = useStaff();
   const { branches, activeBranches, multiBranchEnabled } = useBranch();
+  const assertBranchWritable = useBranchWriteGuard();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
@@ -182,6 +183,7 @@ export default function StaffProfile() {
   };
 
   const handleSaveDetails = async () => {
+    try { assertBranchWritable(); } catch (err: any) { toast.error(err?.message || "Select a specific branch to make changes"); return; }
     if (!position) return;
     const { error: saveError } = await updateRecord(staff.staff_id, {
       name,
@@ -232,6 +234,7 @@ export default function StaffProfile() {
   };
 
   const handleSaveSettings = async () => {
+    try { assertBranchWritable(); } catch (err: any) { toast.error(err?.message || "Select a specific branch to make changes"); return; }
     await updateRecord(staff.staff_id, {
       canLogin,
       password: canLogin ? password : "",
@@ -333,6 +336,7 @@ export default function StaffProfile() {
   };
 
   const handleDelete = async () => {
+    try { assertBranchWritable(); } catch (err: any) { toast.error(err?.message || "Select a specific branch to make changes"); return; }
     await deleteRecord(staff.staff_id);
     setShowDeleteConfirm(false);
     navigate(`/${hospital_slug}/staff`);

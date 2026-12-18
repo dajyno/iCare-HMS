@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useStaff } from "./StaffContext";
-import { useBranch } from "@/src/context/BranchContext";
+import { useBranch, useBranchWriteGuard } from "@/src/context/BranchContext";
 import { useCheckSeatLimit } from "@/src/hooks/useSeatLimit";
 import UpgradeSubscriptionModal from "@/src/components/UpgradeSubscriptionModal";
 import type { StaffRecord } from "./types";
@@ -33,6 +33,7 @@ interface Props {
 export default function AddStaffModal({ open, onClose }: Props) {
   const { addRecord } = useStaff();
   const { branches, activeBranches, multiBranchEnabled } = useBranch();
+  const assertBranchWritable = useBranchWriteGuard();
   const checkSeatLimit = useCheckSeatLimit();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [firstName, setFirstName] = useState("");
@@ -65,6 +66,7 @@ export default function AddStaffModal({ open, onClose }: Props) {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    try { assertBranchWritable(); } catch (err: any) { toast.error(err?.message || "Select a specific branch to make changes"); return; }
     if (!firstName || !lastName || !position || !staffId) return;
 
     const seatCheck = await checkSeatLimit();

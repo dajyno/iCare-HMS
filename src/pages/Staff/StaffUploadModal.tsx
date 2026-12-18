@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { supabase, getCurrentTenantId } from "@/src/lib/supabase";
 import { adminSupabase } from "@/src/lib/adminSupabase";
 import { useStaff } from "./StaffContext";
-import { useBranch } from "@/src/context/BranchContext";
+import { useBranch, useBranchWriteGuard } from "@/src/context/BranchContext";
 import { CLINICIAN_POSITIONS, mapPositionToRole } from "./data";
 import { useCheckSeatLimit } from "@/src/hooks/useSeatLimit";
 
@@ -110,6 +110,7 @@ export default function StaffUploadModal({ open, onClose }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { refreshRecords } = useStaff();
   const { branches, activeBranches } = useBranch();
+  const assertBranchWritable = useBranchWriteGuard();
   const checkSeatLimit = useCheckSeatLimit();
   const [dragOver, setDragOver] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -160,6 +161,10 @@ export default function StaffUploadModal({ open, onClose }: Props) {
   };
 
   const handleImport = async () => {
+    try { assertBranchWritable(); } catch (err: any) {
+      setResult({ imported: 0, failed: 0, errors: [err?.message || "Select a specific branch to import staff."] });
+      return;
+    }
     if (!file) return;
     if (allowLogin && defaultPassword.trim().length < 6) {
       setResult({ imported: 0, failed: 0, errors: ["Default password must be at least 6 characters."] });

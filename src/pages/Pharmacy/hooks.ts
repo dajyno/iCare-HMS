@@ -1,5 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase, toCamel } from "@/src/lib/supabase";
+import { useBranch, ALL_BRANCHES, useBranchWriteGuard } from "@/src/context/BranchContext";
+import {
+  adjustBranchMedicationStock,
+  getAllBranchMedicationStockMap,
+  getBranchMedicationStockMap,
+  upsertBranchMedicationStock,
+} from "@/src/lib/branchStock";
 import { logAudit } from "@/src/lib/auditLogger";
 import { toast } from "sonner";
 import type {
@@ -212,6 +219,22 @@ export function usePrescriptionQueue({
   });
 }
 
+function useBranchStockContext() {
+  const { currentBranchId, canWrite, branchSystemReady } = useBranch();
+  const assertBranchWritable = useBranchWriteGuard();
+  const isAll = currentBranchId === ALL_BRANCHES;
+  const scopedBranchId = isAll ? null : currentBranchId;
+  const writeBranchId = isAll ? null : currentBranchId;
+  return {
+    branchStockReady: branchSystemReady,
+    isAll,
+    scopedBranchId,
+    writeBranchId,
+    canWrite,
+    assertBranchWritable,
+  };
+}
+
 export function usePharmacyInventory({
   page = 1,
   pageSize = 15,
@@ -223,11 +246,11 @@ export function usePharmacyInventory({
   search?: string;
   outOfStockOnly?: boolean;
 } = {}) {
+  const { branchStockReady, isAll, scopedBranchId } = useBranchStockContext();
   return useQuery({
-    queryKey: ["pharmacy-inventory", page, pageSize, search, outOfStockOnly],
+    queryKey: ["pharmacy-inventory", page, pageSize, search, outOfStockOnly, scopedBranchId ?? "all"],
     queryFn: async () => {
       const from = (page - 1) * pageSize;
-      const to = from + pageSize - 1;
       const searchTerm = search.trim().replace(/[,()]/g, " ").replace(/\s+/g, " ");
 
       let query = supabase
@@ -237,19 +260,29 @@ export function usePharmacyInventory({
       if (searchTerm) {
         query = query.or(`name.ilike.%${searchTerm}%,generic_name.ilike.%${searchTerm}%,category.ilike.%${searchTerm}%,dosage_form.ilike.%${searchTerm}%`);
       }
-      if (outOfStockOnly) {
-        query = query.eq("quantity_in_stock", 0);
-      }
+      query = query.order("name", { ascending: true });
+      if (!outOfStockOnly) query = query.range(from, from + pageSize - 1);
 
-      const { data, error, count } = await query
-        .order("name", { ascending: true })
-        .range(from, to);
-
+      const { data, error, count } = await query;
       if (error) throw error;
       const camel = toCamel(data) as any[];
-      const items = (camel ?? []).map((med: any): PharmacyInventoryItem => {
-        const remaining = med.quantityInStock ?? med.quantity_in_stock ?? 0;
-        const reorder = med.reorderLevel ?? med.reorder_level ?? 10;
+
+      let stockMap: Map<string, any> | null = null;
+      if (branchStockReady) {
+        stockMap = scopedBranchId
+          ? await getBranchMedicationStockMap(scopedBranchId)
+          : await getAllBranchMedicationStockMap();
+      }
+      const stockAvailable = stockMap !== null;
+
+      let items = (camel ?? []).map((med: any): PharmacyInventoryItem => {
+        const stock = stockAvailable ? stockMap!.get(med.id) : undefined;
+        const remaining = stockAvailable
+          ? Number(stock?.quantity ?? 0)
+          : Number(med.quantityInStock ?? med.quantity_in_stock ?? 0);
+        const reorder = stockAvailable
+          ? Number(stock?.reorderLevel ?? stock?.reorder_level ?? 0)
+          : Number(med.reorderLevel ?? med.reorder_level ?? 10);
         let status: StockStatus = "In Stock";
         if (remaining <= 0) status = "Out of Stock";
         else if (remaining <= reorder) status = "Low Stock";
@@ -268,15 +301,19 @@ export function usePharmacyInventory({
           status,
         };
       });
-      return { items, total: count || 0 };
+      if (outOfStockOnly) items = items.filter((item) => item.unitsRemaining <= 0);
+      const total = outOfStockOnly ? items.length : count || 0;
+      return { items: items.slice(from, from + pageSize), total };
     },
   });
 }
 
 export function useDispense() {
   const queryClient = useQueryClient();
+  const { branchStockReady, writeBranchId, assertBranchWritable } = useBranchStockContext();
   return useMutation({
     mutationFn: async (prescription: PharmacyPrescription) => {
+      assertBranchWritable();
       if (prescription.orderStatus !== "Paid") {
         throw new Error("Prescription must be marked as Paid before dispensing");
       }
@@ -286,19 +323,7 @@ export function useDispense() {
 
       for (const item of dispensedItems) {
         if (!item.medicationId) continue;
-        const { data: med, error: readError } = await (supabase as any)
-          .from("medications")
-          .select("quantity_in_stock")
-          .eq("id", item.medicationId)
-          .single();
-        if (readError) throw new Error(`Failed to read stock for ${item.itemName}: ${readError.message}`);
-        const current = med?.quantity_in_stock ?? 0;
-        const next = Math.max(current - item.qtyDispensed, 0);
-        const { error: updateError } = await (supabase as any)
-          .from("medications")
-          .update({ quantity_in_stock: next })
-          .eq("id", item.medicationId);
-        if (updateError) throw new Error(`Failed to update stock for ${item.itemName}: ${updateError.message}`);
+        await adjustBranchMedicationStock(item.medicationId, -item.qtyDispensed, writeBranchId, branchStockReady);
       }
 
       const { error: presError } = await (supabase as any)
@@ -320,6 +345,7 @@ export function useDispense() {
 
 export function useAddInventoryItem() {
   const queryClient = useQueryClient();
+  const { branchStockReady, writeBranchId, assertBranchWritable } = useBranchStockContext();
   return useMutation({
     mutationFn: async (item: {
       name: string;
@@ -333,7 +359,8 @@ export function useAddInventoryItem() {
       initialStock: number;
       reorderLevel: number;
     }) => {
-      const { error } = await (supabase as any).from("medications").insert({
+      assertBranchWritable();
+      const catalogPayload: Record<string, any> = {
         name: item.name,
         strength: item.strength || null,
         generic_name: item.genericName || null,
@@ -341,11 +368,25 @@ export function useAddInventoryItem() {
         dosage_form: item.packageType,
         unit_of_measurement: item.unitOfMeasurement,
         unit_price: item.unitPrice,
-        quantity_in_stock: item.initialStock,
-        reorder_level: item.reorderLevel,
         status: "available",
-      });
+      };
+      if (!branchStockReady) {
+        catalogPayload.quantity_in_stock = item.initialStock;
+        catalogPayload.reorder_level = item.reorderLevel;
+      }
+      const { data: inserted, error } = await (supabase as any).from("medications").insert(catalogPayload).select("id").single();
       if (error) throw new Error(error.message || "Failed to add item");
+      if (branchStockReady && inserted?.id) {
+        if (!writeBranchId) throw new Error("Select a specific branch before adding stock.");
+        const saved = await upsertBranchMedicationStock(writeBranchId, inserted.id, item.initialStock, item.reorderLevel);
+        if (!saved) {
+          const { error: legacyError } = await (supabase as any)
+            .from("medications")
+            .update({ quantity_in_stock: item.initialStock, reorder_level: item.reorderLevel })
+            .eq("id", inserted.id);
+          if (legacyError) throw new Error(legacyError.message || "Item added but stock could not be saved");
+        }
+      }
     },
     onSuccess: () => {
       toast.success("Inventory item added successfully");
@@ -356,8 +397,10 @@ export function useAddInventoryItem() {
 
 export function useDeleteInventoryItem() {
   const queryClient = useQueryClient();
+  const { assertBranchWritable } = useBranchStockContext();
   return useMutation({
     mutationFn: async (id: string) => {
+      assertBranchWritable();
       const { error } = await (supabase as any)
         .from("medications")
         .delete()
@@ -373,6 +416,7 @@ export function useDeleteInventoryItem() {
 
 export function useBulkAddInventory() {
   const queryClient = useQueryClient();
+  const { branchStockReady, writeBranchId, assertBranchWritable } = useBranchStockContext();
   return useMutation({
     mutationFn: async (items: Array<{
       name: string;
@@ -385,9 +429,39 @@ export function useBulkAddInventory() {
       quantity_in_stock: number;
       reorder_level: number;
     }>) => {
-      const { error } = await (supabase as any).from("medications").insert(items);
-      if (error) throw new Error(error.message || "Failed to bulk add items");
-      return items.length;
+      assertBranchWritable();
+      if (branchStockReady && !writeBranchId) throw new Error("Select a specific branch before adding stock.");
+      let count = 0;
+      for (const item of items) {
+        const catalogPayload: Record<string, any> = {
+          name: item.name,
+          strength: item.strength || null,
+          generic_name: item.generic_name || null,
+          category: item.category || null,
+          dosage_form: item.dosage_form,
+          unit_of_measurement: item.unit_of_measurement || null,
+          unit_price: item.unit_price,
+          status: "available",
+        };
+        if (!branchStockReady) {
+          catalogPayload.quantity_in_stock = item.quantity_in_stock;
+          catalogPayload.reorder_level = item.reorder_level;
+        }
+        const { data: inserted, error } = await (supabase as any).from("medications").insert(catalogPayload).select("id").single();
+        if (error) throw new Error(error.message || "Failed to bulk add items");
+        if (branchStockReady && inserted?.id) {
+          const saved = await upsertBranchMedicationStock(writeBranchId, inserted.id, item.quantity_in_stock, item.reorder_level);
+          if (!saved) {
+            const { error: legacyError } = await (supabase as any)
+              .from("medications")
+              .update({ quantity_in_stock: item.quantity_in_stock, reorder_level: item.reorder_level })
+              .eq("id", inserted.id);
+            if (legacyError) throw new Error(legacyError.message || "Item added but stock could not be saved");
+          }
+        }
+        count += 1;
+      }
+      return count;
     },
     onSuccess: (_data) => {
       toast.success(`${_data} inventory items added successfully`);
