@@ -1,7 +1,7 @@
 import { Suspense, lazy, useState, useEffect, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/src/lib/supabase";
+import { getBranchScope, supabase } from "@/src/lib/supabase";
 import { adminSupabase } from "@/src/lib/adminSupabase";
 import { useGlobalSettings } from "@/src/context/GlobalSettingsContext";
 import {
@@ -48,6 +48,37 @@ interface AppointmentRow {
 
 const NewAdmissionWizard = lazy(() => import("@/src/pages/Inpatient/components/NewAdmissionWizard"));
 
+async function fetchStaffCount(): Promise<number> {
+  const scope = getBranchScope();
+  const branchId = scope.enabled && scope.schemaReady && !scope.readAll ? scope.branchId : null;
+
+  if (branchId) {
+    const [assignRes, primaryRes] = await Promise.all([
+      (supabase as any).from("staff_branch_assignments").select("staff_id").eq("branch_id", branchId),
+      (supabase as any).from("staff").select("staff_id").eq("primary_branch_id", branchId),
+    ]);
+
+    // If both lookups failed (e.g. schema not ready), fall back to tenant-wide count.
+    if (assignRes.error && primaryRes.error) {
+      const { count } = await supabase.from("staff").select("staff_id", { count: "exact", head: true });
+      return count || 0;
+    }
+    // If assignments table is unavailable but primary lookup worked, avoid undercounting.
+    if (assignRes.error && !primaryRes.error) {
+      const { count } = await supabase.from("staff").select("staff_id", { count: "exact", head: true });
+      return count || 0;
+    }
+
+    const ids = new Set<string>();
+    if (!assignRes.error) for (const row of (assignRes.data || []) as any[]) if (row?.staff_id) ids.add(String(row.staff_id));
+    if (!primaryRes.error) for (const row of (primaryRes.data || []) as any[]) if (row?.staff_id) ids.add(String(row.staff_id));
+    return ids.size;
+  }
+
+  const { count } = await supabase.from("staff").select("staff_id", { count: "exact", head: true });
+  return count || 0;
+}
+
 async function fetchStats(): Promise<DashboardStats> {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -64,7 +95,7 @@ async function fetchStats(): Promise<DashboardStats> {
     { count: occupiedBeds },
     { data: dailyPayments },
     { count: unpaidInvoices },
-    { count: activeStaff },
+    activeStaff,
   ] = await Promise.all([
     supabase.from("patients").select("id", { count: "exact", head: true }),
     supabase.from("consultations").select("id", { count: "exact", head: true })
@@ -82,7 +113,7 @@ async function fetchStats(): Promise<DashboardStats> {
       .gte("paid_at", today.toISOString()).lt("paid_at", tomorrow.toISOString()),
     supabase.from("invoices").select("id", { count: "exact", head: true })
       .neq("status", "Paid"),
-    (adminSupabase as any).from("staff").select("staff_id", { count: "exact", head: true }),
+    fetchStaffCount(),
   ]);
 
   return {

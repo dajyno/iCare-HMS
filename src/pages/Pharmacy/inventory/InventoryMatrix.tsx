@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import {
   useReactTable,
   getCoreRowModel,
@@ -42,6 +42,7 @@ import UploadCsvDialog from "./UploadCsvDialog";
 import EditItemDialog from "./EditItemDialog";
 import { usePharmacyInventory, useDeleteInventoryItem } from "../hooks";
 import type { PharmacyInventoryItem } from "../types";
+import { useBranch } from "@/src/context/BranchContext";
 
 const columnHelper = createColumnHelper<PharmacyInventoryItem>();
 
@@ -63,13 +64,15 @@ const InventoryMatrix = () => {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [editItem, setEditItem] = useState<PharmacyInventoryItem | null>(null);
   const deleteItem = useDeleteInventoryItem();
+  const { canWrite, currentBranchId } = useBranch();
 
-  const handleDelete = (e: React.MouseEvent, id: string, name: string) => {
+  const handleDelete = useCallback((e: React.MouseEvent, id: string, name: string) => {
     e.stopPropagation();
+    if (!canWrite) return;
     if (window.confirm(`Delete "${name}" from inventory? This cannot be undone.`)) {
       deleteItem.mutate(id);
     }
-  };
+  }, [canWrite, deleteItem]);
 
   const lowStockCount = useMemo(
     () => (items ?? []).filter((i) => i.status === "Low Stock" || i.status === "Out of Stock").length,
@@ -84,6 +87,15 @@ const InventoryMatrix = () => {
     const maxPage = Math.max(1, Math.ceil(totalItems / pageSize));
     if (page > maxPage) setPage(maxPage);
   }, [totalItems, page, pageSize]);
+
+  // A branch switch invalidates the stock data these dialogs were opened for.
+  // Close them so the modal overlay cannot leave the page looking frozen and so
+  // a stale branch value is never written back.
+  useEffect(() => {
+    setAddOpen(false);
+    setUploadOpen(false);
+    setEditItem(null);
+  }, [currentBranchId]);
 
   const columns = useMemo(
     () => [
@@ -169,15 +181,18 @@ const InventoryMatrix = () => {
           return (
             <div className="flex items-center gap-1.5">
               <button
-                onClick={(e) => { e.stopPropagation(); setEditItem(rowData); }}
-                className="text-[11px] font-semibold text-sky-600 hover:text-sky-700 hover:underline"
+                onClick={(e) => { e.stopPropagation(); if (canWrite) setEditItem(rowData); }}
+                disabled={!canWrite}
+                title={!canWrite ? "Select a specific branch to edit inventory." : undefined}
+                className="text-[11px] font-semibold text-sky-600 hover:text-sky-700 hover:underline disabled:text-slate-300 disabled:no-underline disabled:cursor-not-allowed"
               >
                 Edit
               </button>
               <button
                 onClick={(e) => handleDelete(e, rowData.id, rowData.itemName)}
-                className="p-1 text-slate-300 hover:text-red-500 transition-colors"
-                title="Delete"
+                disabled={!canWrite}
+                className="p-1 rounded text-slate-300 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:text-slate-300 disabled:hover:bg-transparent"
+                title={!canWrite ? "Select a specific branch to delete inventory." : "Delete"}
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -186,7 +201,7 @@ const InventoryMatrix = () => {
         },
       }),
     ],
-    []
+    [canWrite, handleDelete]
   );
 
   const table = useReactTable({
@@ -241,7 +256,9 @@ const InventoryMatrix = () => {
             variant="outline"
             size="sm"
             className="h-9 gap-1.5 text-xs font-semibold border-slate-200"
-            onClick={() => setUploadOpen(true)}
+            disabled={!canWrite}
+            title={!canWrite ? "Select a specific branch to upload inventory." : undefined}
+            onClick={() => { if (canWrite) setUploadOpen(true); }}
           >
             <Upload className="w-3.5 h-3.5" />
             Upload CSV
@@ -249,7 +266,9 @@ const InventoryMatrix = () => {
           <Button
             size="sm"
             className="h-9 gap-1.5 bg-sky-600 hover:bg-sky-700 text-white font-semibold text-xs"
-            onClick={() => setAddOpen(true)}
+            disabled={!canWrite}
+            title={!canWrite ? "Select a specific branch to add inventory." : undefined}
+            onClick={() => { if (canWrite) setAddOpen(true); }}
           >
             <Plus className="w-3.5 h-3.5" />
             Add Item
@@ -364,8 +383,8 @@ const InventoryMatrix = () => {
                   return (
                     <TableRow
                       key={row.id}
-                      className={`transition-colors cursor-pointer ${oos ? "bg-red-50/60 hover:bg-red-100/60" : "hover:bg-sky-50/40"}`}
-                      onClick={() => setEditItem(rowData)}
+                      className={`transition-colors ${canWrite ? "cursor-pointer" : "cursor-default"} ${oos ? "bg-red-50/60 hover:bg-red-100/60" : "hover:bg-sky-50/40"}`}
+                      onClick={() => { if (canWrite) setEditItem(rowData); }}
                     >
                       {row.getVisibleCells().map((cell) => (
                         <TableCell key={cell.id} className="px-5 py-3">

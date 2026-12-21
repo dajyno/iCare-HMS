@@ -201,9 +201,13 @@ const EditItemDialog = ({
         </div>
 
         <DialogFooter className="pt-1">
-          <DialogClose asChild>
-            <Button type="button" variant="outline" size="sm" className="h-9">Cancel</Button>
-          </DialogClose>
+          <DialogClose
+            render={
+              <Button type="button" variant="outline" size="sm" className="h-9">
+                Cancel
+              </Button>
+            }
+          />
           <Button
             type="button"
             size="sm"

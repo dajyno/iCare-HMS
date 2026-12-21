@@ -144,9 +144,13 @@ const AddItemDialog = ({ open, onOpenChange }: { open: boolean; onOpenChange: (o
           </div>
 
           <DialogFooter className="pt-2">
-            <DialogClose asChild>
-              <Button type="button" variant="outline" size="sm" className="h-9">Cancel</Button>
-            </DialogClose>
+            <DialogClose
+              render={
+                <Button type="button" variant="outline" size="sm" className="h-9">
+                  Cancel
+                </Button>
+              }
+            />
             <Button type="submit" disabled={isSubmitting} size="sm" className="h-9 bg-sky-600 hover:bg-sky-700 gap-1.5">
               {isSubmitting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />

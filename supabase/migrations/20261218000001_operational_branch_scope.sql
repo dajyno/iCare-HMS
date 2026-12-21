@@ -114,3 +114,75 @@ drop policy if exists "branch_inventory_delete_authenticated" on public.branch_i
 create policy "branch_inventory_delete_authenticated" on public.branch_inventory for delete to authenticated using (true);
 
 grant select, insert, update, delete on public.branch_inventory to authenticated;
+
+-- Atomic stock adjustment (avoids read-modify-write races from the app).
+create or replace function public.adjust_branch_medication_stock(
+  p_tenant_id text,
+  p_branch_id uuid,
+  p_medication_id uuid,
+  p_quantity_delta integer
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_qty integer;
+begin
+  if not exists (
+    select 1 from public.branches b where b.id = p_branch_id and b.tenant_id = p_tenant_id
+  ) then
+    raise exception 'Branch does not belong to tenant';
+  end if;
+
+  insert into public.branch_inventory (tenant_id, branch_id, medication_id, quantity, reorder_level)
+  values (p_tenant_id, p_branch_id, p_medication_id, greatest(p_quantity_delta, 0), 0)
+  on conflict (branch_id, medication_id) do update
+    set quantity = greatest(public.branch_inventory.quantity + p_quantity_delta, 0),
+        updated_at = now()
+  returning quantity into v_qty;
+  return v_qty;
+end;
+$$;
+
+-- Atomic stock set (used by inventory edit screens).
+create or replace function public.set_branch_medication_stock(
+  p_tenant_id text,
+  p_branch_id uuid,
+  p_medication_id uuid,
+  p_quantity integer,
+  p_reorder_level integer default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not exists (
+    select 1 from public.branches b where b.id = p_branch_id and b.tenant_id = p_tenant_id
+  ) then
+    raise exception 'Branch does not belong to tenant';
+  end if;
+
+  insert into public.branch_inventory (tenant_id, branch_id, medication_id, quantity, reorder_level)
+  values (
+    p_tenant_id,
+    p_branch_id,
+    p_medication_id,
+    greatest(coalesce(p_quantity, 0), 0),
+    greatest(coalesce(p_reorder_level, 0), 0)
+  )
+  on conflict (branch_id, medication_id) do update
+    set quantity = greatest(coalesce(p_quantity, 0), 0),
+        reorder_level = case
+          when p_reorder_level is null then public.branch_inventory.reorder_level
+          else greatest(p_reorder_level, 0)
+        end,
+        updated_at = now();
+end;
+$$;
+
+grant execute on function public.adjust_branch_medication_stock(text, uuid, uuid, integer) to authenticated;
+grant execute on function public.set_branch_medication_stock(text, uuid, uuid, integer, integer) to authenticated;
