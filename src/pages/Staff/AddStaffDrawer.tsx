@@ -22,7 +22,8 @@ import { useBranch, useBranchWriteGuard } from "@/src/context/BranchContext";
 import { useCheckSeatLimit } from "@/src/hooks/useSeatLimit";
 import UpgradeSubscriptionModal from "@/src/components/UpgradeSubscriptionModal";
 import type { StaffRecord } from "./types";
-import { DEPARTMENT_CATEGORIES, getPositionsForDepartment, CLINICIAN_POSITIONS } from "./data";
+import { DEPARTMENT_CATEGORIES, getPositionsForDepartment, CLINICIAN_POSITIONS, mapPositionToRole } from "./data";
+import RoleSelect from "./RoleSelect";
 import { toast } from "sonner";
 
 interface Props {
@@ -45,6 +46,7 @@ export default function AddStaffModal({ open, onClose }: Props) {
   const [gender, setGender] = useState("");
   const [address, setAddress] = useState("");
   const [position, setPosition] = useState("");
+  const [role, setRole] = useState("Admin");
   const [primaryBranchId, setPrimaryBranchId] = useState("");
   const [additionalBranchIds, setAdditionalBranchIds] = useState<string[]>([]);
   const [portalContainer, setPortalContainer] = useState<HTMLElement | undefined>(undefined);
@@ -79,6 +81,7 @@ export default function AddStaffModal({ open, onClose }: Props) {
       staff_id: staffId,
       name: `${firstName} ${lastName}`.trim(),
       position,
+      role,
       department,
       availability_status: "Active",
       is_clinician: CLINICIAN_POSITIONS.includes(position),
@@ -221,7 +224,10 @@ export default function AddStaffModal({ open, onClose }: Props) {
               <Label htmlFor="aposition">Position</Label>
               <Select
                 value={position}
-                onValueChange={setPosition}
+                onValueChange={(v) => {
+                  setPosition(v);
+                  setRole(mapPositionToRole(v));
+                }}
                 disabled={!department}
               >
                 <SelectTrigger className="w-full h-10" id="aposition">
@@ -235,6 +241,15 @@ export default function AddStaffModal({ open, onClose }: Props) {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="arole">System Role</Label>
+              <RoleSelect
+                id="arole"
+                value={role}
+                onValueChange={setRole}
+                container={portalContainer}
+              />
             </div>
           </div>
 

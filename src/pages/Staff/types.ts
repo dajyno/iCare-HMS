@@ -19,4 +19,6 @@ export interface StaffRecord {
   authUserId?: string;
   primaryBranchId?: string | null;
   branchIds?: string[];
+  /** Explicit system role (from users.role); falls back to position mapping when absent. */
+  role?: string | null;
 }

@@ -1,15 +1,6 @@
-export type RoleKey =
-  | "SuperAdmin"
-  | "HospitalAdmin"
-  | "ChiefMedicalOfficer"
-  | "Doctor"
-  | "Nurse"
-  | "LabTechnician"
-  | "Pharmacist"
-  | "Radiologist"
-  | "Accountant"
-  | "FrontDesk"
-  | "Administrator";
+import type { RoleName } from "@/src/lib/roles";
+
+export type RoleKey = RoleName;
 
 export interface RolePermissions {
   allowedRoutes: string[];

@@ -30,6 +30,7 @@ import { useStaff } from "@/src/pages/Staff/StaffContext";
 import { supabase } from "@/src/lib/supabase";
 import type { RoleKey } from "@/src/types/globalSettings";
 import { POSITION_TO_ROLE } from "@/src/pages/Staff/data";
+import { normalizeRole } from "@/src/lib/roles";
 import { toast } from "sonner";
 import type { StaffRecord } from "@/src/pages/Staff/types";
 import BranchesSettings from "./BranchesSettings";
@@ -39,7 +40,7 @@ type ActiveTab = "general" | "financial" | "security" | "branches" | "notificati
 const ROLES_ORDER: RoleKey[] = [
   "HospitalAdmin", "ChiefMedicalOfficer", "Doctor", "Nurse",
   "LabTechnician", "Pharmacist", "Radiologist",
-  "Accountant", "FrontDesk", "Administrator",
+  "Accountant", "FrontDesk", "Admin",
 ];
 
 const ROUTE_GROUPS = [
@@ -179,7 +180,9 @@ export default function Settings() {
 
   const staffByRole = useMemo(() => {
     if (!overrideRole) return [];
-    return staffRecords.filter((s: StaffRecord) => s.authUserId && POSITION_TO_ROLE[s.position] === overrideRole);
+    return staffRecords.filter((s: StaffRecord) =>
+      s.authUserId && (normalizeRole(s.role) || normalizeRole(POSITION_TO_ROLE[s.position])) === overrideRole
+    );
   }, [overrideRole, staffRecords]);
 
   const baseRoutesForRole = useMemo(() => {
@@ -195,7 +198,9 @@ export default function Settings() {
   const openOverrideModal = (role: RoleKey) => {
     setOverrideRole(role);
     const existing = settings.staffRouteOverrides || {};
-    const roleStaff = staffRecords.filter((s: StaffRecord) => s.authUserId && POSITION_TO_ROLE[s.position] === role);
+    const roleStaff = staffRecords.filter((s: StaffRecord) =>
+      s.authUserId && (normalizeRole(s.role) || normalizeRole(POSITION_TO_ROLE[s.position])) === role
+    );
     const draft: Record<string, string[]> = {};
     roleStaff.forEach((s: StaffRecord) => {
       draft[s.authUserId!] = existing[s.authUserId!] ? [...existing[s.authUserId!]] : [];

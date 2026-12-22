@@ -1,11 +1,8 @@
 import { supabase } from "./supabase";
 import type { User } from "./types";
+import { SENIOR_BRANCH_ROLES } from "./roles";
 
-const ALL_BRANCH_VIEW_ROLES = new Set<User["role"]>([
-  "SuperAdmin",
-  "HospitalAdmin",
-  "ChiefMedicalOfficer",
-]);
+const ALL_BRANCH_VIEW_ROLES = new Set<User["role"]>(SENIOR_BRANCH_ROLES);
 
 export interface StaffBranchAccess {
   /** Admins may read all branches and manage branch configuration. */

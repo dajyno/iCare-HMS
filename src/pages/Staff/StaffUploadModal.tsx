@@ -18,6 +18,7 @@ import { adminSupabase } from "@/src/lib/adminSupabase";
 import { useStaff } from "./StaffContext";
 import { useBranch, useBranchWriteGuard } from "@/src/context/BranchContext";
 import { CLINICIAN_POSITIONS, mapPositionToRole } from "./data";
+import { normalizeRole } from "@/src/lib/roles";
 import { useCheckSeatLimit } from "@/src/hooks/useSeatLimit";
 
 interface Props {
@@ -214,6 +215,11 @@ export default function StaffUploadModal({ open, onClose }: Props) {
         const email = getCol(row, "Email", "email").toLowerCase();
         const staffId = getCol(row, "Staff ID", "staff_id", "Staff Id") || makeStaffId(idx);
         const position = getCol(row, "Position", "position") || "Hospital Administration";
+        const roleRaw = getCol(row, "Role", "System Role", "system_role");
+        const role = roleRaw.trim() ? normalizeRole(roleRaw) : undefined;
+        if (roleRaw.trim() && !role) {
+          errors.push(`Row ${idx + 2}: unrecognized role "${roleRaw.trim()}"; using the position default.`);
+        }
         const department = getCol(row, "Department", "department") || "Administrative";
         const phone = getCol(row, "Phone", "phone");
         const gender = getCol(row, "Gender", "gender");
@@ -264,6 +270,7 @@ export default function StaffUploadModal({ open, onClose }: Props) {
           staff_id: staffId,
           name: fullName,
           position,
+          role: role || mapPositionToRole(position),
           department,
           availability_status: "Active",
           is_clinician: CLINICIAN_POSITIONS.includes(position),
@@ -333,7 +340,7 @@ export default function StaffUploadModal({ open, onClose }: Props) {
 
         if (record.can_login && record.email) {
           try {
-            const role = mapPositionToRole(record.position);
+            const role = normalizeRole(record.role) || mapPositionToRole(record.position);
             const { data: created, error: createError } = await adminSupabase.auth.admin.createUser({
               email: record.email,
               password: defaultPassword.trim(),

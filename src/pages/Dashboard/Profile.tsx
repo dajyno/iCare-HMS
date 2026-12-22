@@ -25,7 +25,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { DEPARTMENT_CATEGORIES, getPositionsForDepartment, CLINICIAN_POSITIONS, mapPositionToRole } from "@/src/pages/Staff/data";
+import { DEPARTMENT_CATEGORIES, getPositionsForDepartment, CLINICIAN_POSITIONS, getStaffRole } from "@/src/pages/Staff/data";
+import { normalizeRole } from "@/src/lib/roles";
 import { Mail, Phone, MapPin, Briefcase, Calendar, Camera, Pencil, Loader2 } from "lucide-react";
 
 function formatDate(ts: string | null | undefined) {
@@ -98,8 +99,8 @@ const Profile = () => {
     return () => window.removeEventListener("profile-picture-updated", handler as EventListener);
   }, []);
 
-  const profileRole = user?.role || (staffRecord?.position
-    ? mapPositionToRole(staffRecord.position)
+  const profileRole = normalizeRole(user?.role) || (staffRecord?.position
+    ? getStaffRole({ position: staffRecord.position, role: staffRecord.role })
     : undefined);
 
   const openEdit = () => {
@@ -167,7 +168,7 @@ const Profile = () => {
     setSaving(true);
     setEditError("");
     try {
-      const mappedRole = mapPositionToRole(editPosition);
+      const mappedRole = normalizeRole(user?.role) || getStaffRole({ position: editPosition });
       const { error: userErr } = await (adminSupabase as any)
         .from("users")
         .upsert({

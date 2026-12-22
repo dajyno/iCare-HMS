@@ -1,4 +1,5 @@
 import type { GlobalSettings, RoleKey, RolePermissions } from "@/src/types/globalSettings";
+import { normalizeRole } from "./roles";
 
 const STORAGE_KEY = "icare_global_settings";
 
@@ -76,11 +77,32 @@ function defaultRbacMatrix(): Record<RoleKey, RolePermissions> {
     FrontDesk: routeAccess(
       "/dashboard", "/appointments", "/patients", "/billing", "/messages", "/profile"
     ),
-    Administrator: routeAccess(
+    Admin: routeAccess(
       "/dashboard", "/appointments", "/patients", "/staff",
       "/reports", "/reports/clinical", "/messages", "/settings", "/profile"
     ),
   };
+}
+
+/** Migrates legacy RBAC matrix keys (e.g. `Administrator` → `Admin`). */
+export function migrateRbacMatrix(
+  matrix: Partial<Record<string, RolePermissions>> | undefined
+): Record<RoleKey, RolePermissions> | undefined {
+  if (!matrix) return undefined;
+  const defaults = defaultRbacMatrix();
+  const migrated: Record<string, RolePermissions> = { ...matrix };
+  for (const [key, permissions] of Object.entries(matrix)) {
+    const normalized = normalizeRole(key);
+    if (!normalized) {
+      delete migrated[key];
+      continue;
+    }
+    if (normalized !== key) {
+      if (!migrated[normalized]) migrated[normalized] = permissions;
+      delete migrated[key];
+    }
+  }
+  return { ...defaults, ...migrated } as Record<RoleKey, RolePermissions>;
 }
 
 export function getDefaultSettings(): GlobalSettings {
@@ -121,7 +143,7 @@ export function loadSettings(): GlobalSettings {
     return {
       ...defaults,
       ...parsed,
-      rbacMatrix: { ...defaults.rbacMatrix, ...(parsed.rbacMatrix || {}) },
+      rbacMatrix: migrateRbacMatrix(parsed.rbacMatrix) || defaults.rbacMatrix,
     };
   } catch {
     return getDefaultSettings();

@@ -1,7 +1,10 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
 import { supabase, getCurrentTenantId } from "@/src/lib/supabase";
+import { adminSupabase } from "@/src/lib/adminSupabase";
+import { normalizeRole } from "@/src/lib/roles";
 import { useAuth } from "@/src/context/AuthContext";
 import { useBranch, ALL_BRANCHES, useBranchWriteGuard } from "@/src/context/BranchContext";
+import { getStaffRole } from "./data";
 import type { StaffRecord } from "./types";
 
 interface StaffContextType {
@@ -38,6 +41,7 @@ function dbToStaffRecord(row: any): StaffRecord {
     authUserId: row.auth_user_id || undefined,
     primaryBranchId: row.primary_branch_id || null,
     branchIds: [],
+    role: normalizeRole(row.role) || null,
   };
 }
 
@@ -160,6 +164,30 @@ export const StaffProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }
 
     const mapped = (staffRows || []).map(dbToStaffRecord);
+
+    // Load explicit roles from users.role (canonical source for login/RBAC).
+    const authIds = mapped.map((r) => r.authUserId).filter(Boolean) as string[];
+    if (authIds.length > 0) {
+      try {
+        const { data: userRows } = await adminSupabase
+          .from("users")
+          .select("id, role")
+          .in("id", authIds);
+        const roleByUserId = new Map<string, string>();
+        for (const row of (userRows || []) as any[]) {
+          if (row?.id && row?.role) roleByUserId.set(row.id, row.role);
+        }
+        mapped.forEach((r) => {
+          const explicit = r.authUserId ? normalizeRole(roleByUserId.get(r.authUserId)) : undefined;
+          r.role = explicit || normalizeRole(r.role) || getStaffRole(r);
+        });
+      } catch {
+        mapped.forEach((r) => { r.role = getStaffRole(r); });
+      }
+    } else {
+      mapped.forEach((r) => { r.role = getStaffRole(r); });
+    }
+
     if (mapped.length > 0) {
       try {
         const { data: assignmentData, error: assignmentError } = await (supabase as any)

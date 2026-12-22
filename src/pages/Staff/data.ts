@@ -1,3 +1,5 @@
+import { normalizeRole } from "@/src/lib/roles";
+
 export const DEPARTMENT_POSITIONS: Record<string, string[]> = {
   "Clinical / Medical": [
     "Medical Doctors",
@@ -24,6 +26,7 @@ export const DEPARTMENT_POSITIONS: Record<string, string[]> = {
   ],
   "Administrative": [
     "Hospital Administration",
+    "Admin",
     "Human Resources",
     "Finance / Accounts",
     "Billing & Insurance",
@@ -93,11 +96,17 @@ export const POSITION_TO_ROLE: Record<string, string> = {
   "Finance / Accounts": "Accountant",
   "Billing & Insurance": "Accountant",
   "Front Desk": "FrontDesk",
-  "Hospital Administration": "Administrator",
+  "Hospital Administration": "Admin",
+  "Admin": "Admin",
 };
 
 export function mapPositionToRole(position: string): string {
   return POSITION_TO_ROLE[position] || "HospitalAdmin";
+}
+
+/** Explicit role wins over the position-derived default; legacy values are normalized. */
+export function getStaffRole(staff: { role?: string | null; position: string }): string {
+  return normalizeRole(staff.role) || normalizeRole(mapPositionToRole(staff.position)) || "HospitalAdmin";
 }
 
 export const ROLE_TO_POSITION: Record<string, string> = {
@@ -111,7 +120,7 @@ export const ROLE_TO_POSITION: Record<string, string> = {
   "Radiologist": "Radiology",
   "Accountant": "Finance / Accounts",
   "FrontDesk": "Front Desk",
-  "Administrator": "Hospital Administration",
+  "Admin": "Admin",
 };
 
 export const ROLE_TO_DEPARTMENT: Record<string, string> = {
@@ -125,5 +134,5 @@ export const ROLE_TO_DEPARTMENT: Record<string, string> = {
   "Radiologist": "Diagnostic & Imaging",
   "Accountant": "Administrative",
   "FrontDesk": "Operations & Facilities",
-  "Administrator": "Administrative",
+  "Admin": "Administrative",
 };

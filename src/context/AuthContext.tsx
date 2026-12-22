@@ -4,7 +4,8 @@ import { adminSupabase } from "../lib/adminSupabase";
 import { logAudit } from "../lib/auditLogger";
 import type { StaffRecord } from "../pages/Staff/types";
 import { getCustomAccounts } from "../lib/accountsStore";
-import { mapPositionToRole, ROLE_TO_POSITION, ROLE_TO_DEPARTMENT, CLINICIAN_POSITIONS } from "../pages/Staff/data";
+import { getStaffRole, ROLE_TO_POSITION, ROLE_TO_DEPARTMENT, CLINICIAN_POSITIONS } from "../pages/Staff/data";
+import { normalizeRole } from "../lib/roles";
 import type { User } from "../lib/types";
 
 interface AuthContextType {
@@ -39,7 +40,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .single();
 
     if (data && !error) {
-      setUser(toCamel(data) as unknown as User);
+      const userData = toCamel(data) as unknown as User;
+      userData.role = normalizeRole(userData.role) || "Admin";
+      setUser(userData);
       if (data.tenant_id) setCurrentTenantId(data.tenant_id);
     } else if (authUser) {
       const { data: staffRow } = await (supabase.from("staff") as any)
@@ -48,7 +51,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .maybeSingle();
 
       if (staffRow) {
-        const role = (authUser.user_metadata?.role || mapPositionToRole(staffRow.position)) as User["role"];
+        const role = normalizeRole(authUser.user_metadata?.role) || normalizeRole(getStaffRole({ position: staffRow.position })) || "Admin";
         setUser({
           id: userId,
           email: authUser.email || "",
@@ -59,7 +62,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           updatedAt: new Date().toISOString(),
         });
       } else {
-        const role = (authUser.user_metadata?.role || "Doctor") as User["role"];
+        const role = normalizeRole(authUser.user_metadata?.role) || "Admin";
         setUser({
           id: userId,
           email: authUser.email || "",
@@ -142,8 +145,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const account = { ...DEFAULT_ACCOUNTS, ...getCustomAccounts() }[email.toLowerCase()];
       if (!account) return;
 
-      const position = ROLE_TO_POSITION[account.role] || "Hospital Administration";
-      const department = ROLE_TO_DEPARTMENT[account.role] || "Administrative";
+      const role = normalizeRole(account.role) || "Admin";
+      const position = ROLE_TO_POSITION[role] || "Hospital Administration";
+      const department = ROLE_TO_DEPARTMENT[role] || "Administrative";
       const isClinician = CLINICIAN_POSITIONS.includes(position);
       const staffId = `AUTO-${Date.now().toString(36).toUpperCase()}`;
 
@@ -181,7 +185,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               r.canLogin
           );
           if (match) {
-            const role = mapPositionToRole(match.position);
+            const role = normalizeRole(match.role) || getStaffRole(match);
             account = { name: match.name, role };
           }
         } catch {
@@ -198,7 +202,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email,
         password,
         options: {
-          data: { full_name: account.name, role: account.role },
+          data: { full_name: account.name, role: normalizeRole(account.role) || "Admin" },
         },
       });
 

@@ -200,6 +200,8 @@ const Overview = () => {
     setCurrentBranchId,
     branchSystemReady,
     canViewAllBranches,
+    canViewBranchSwitcher,
+    singleAssignedBranch,
     canWrite,
     loading: branchLoading,
   } = useBranch();
@@ -441,7 +443,7 @@ const Overview = () => {
           </div>
         </div>
 
-        {branchSystemReady && !branchLoading && visibleBranches.length > 0 && (
+        {branchSystemReady && !branchLoading && canViewBranchSwitcher && visibleBranches.length > 0 && (
           <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -470,6 +472,16 @@ const Overview = () => {
                 ))}
               </select>
             </div>
+          </div>
+        )}
+
+        {branchSystemReady && !branchLoading && singleAssignedBranch && (
+          <div className="flex flex-col gap-1 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-sky-600" />
+              <p className="text-sm font-semibold text-slate-800">Assigned branch</p>
+            </div>
+            <p className="text-sm font-medium text-slate-700">{singleAssignedBranch.name}</p>
           </div>
         )}
       </div>

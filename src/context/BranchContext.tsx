@@ -22,6 +22,10 @@ interface BranchContextType {
   multiBranchEnabled: boolean;
   branchSystemReady: boolean;
   canViewAllBranches: boolean;
+  /** Only senior roles or staff assigned to multiple branches may switch branches. */
+  canViewBranchSwitcher: boolean;
+  /** A single assigned branch for non-senior staff (read-only display). */
+  singleAssignedBranch: Branch | null;
   setCurrentBranchId: (id: string) => void;
   canWrite: boolean;
   refreshBranches: () => Promise<void>;
@@ -92,9 +96,9 @@ export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         ? active.map((b) => b.id)
         : (access.branchIds || []).filter((id) => active.some((b) => b.id === id));
 
-      // A non-admin with unresolved branch access (e.g. staff record unavailable)
-      // gets the default branch only, never a tenant-wide view. A resolved but
-      // empty assignment list means no branch access.
+      // A non-admin with unresolved branch access (e.g. staff record/assignment
+      // tables unavailable) gets the default branch only, never tenant-wide.
+      // A resolved but empty assignment list means no branch access at all.
       if (!allowAll && access.branchIds == null && allowedIds.length === 0 && active.length > 0) {
         const fallbackBranch = active.find((b) => b.isDefault) || active[0];
         allowedIds = [fallbackBranch.id];
@@ -105,11 +109,12 @@ export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         : null;
       const fallback = allowAll
         ? ALL_BRANCHES
-        : primaryAllowed || allowedIds[0] || ALL_BRANCHES;
+        : primaryAllowed || allowedIds[0] || "";
       const storedValid = stored === ALL_BRANCHES ? allowAll : allowedIds.includes(stored);
       const next = !ready ? ALL_BRANCHES : storedValid ? stored : fallback;
       setCurrentBranchIdState(next);
-      localStorage.setItem(key, next);
+      if (next) localStorage.setItem(key, next);
+      else localStorage.removeItem(key);
     } catch (err: any) {
       setBranches([]);
       setSchemaReady(false);
@@ -179,19 +184,13 @@ export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const activeBranches = useMemo(() => branches.filter((b) => b.isActive), [branches]);
   const branchSystemReady = multiBranchEnabled && branches.length > 0 && schemaReady;
-  const defaultBranch = useMemo(
-    () => activeBranches.find((b) => b.isDefault) || activeBranches[0] || null,
-    [activeBranches]
-  );
 
-  // Non-admin staff only ever see the branches they are assigned to.
+  // Non-admin staff only ever see the branches they are assigned to. A resolved
+  // empty assignment list yields no branches (fail closed), never a default.
   const visibleBranches = useMemo(() => {
     if (!branchSystemReady || canViewAllBranches || branchAccess.unrestricted) return activeBranches;
     const assigned = new Set(branchAccess.branchIds || []);
-    const allowed = activeBranches.filter((branch) => assigned.has(branch.id));
-    if (allowed.length > 0) return allowed;
-    const fallback = activeBranches.find((b) => b.isDefault) || activeBranches[0];
-    return fallback ? [fallback] : [];
+    return activeBranches.filter((branch) => assigned.has(branch.id));
   }, [activeBranches, branchSystemReady, canViewAllBranches, branchAccess.unrestricted, branchAccess.branchIds]);
 
   const currentBranch = useMemo(
@@ -199,9 +198,12 @@ export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     [visibleBranches, currentBranchId]
   );
 
+  const canViewBranchSwitcher = canViewAllBranches || branchAccess.unrestricted || visibleBranches.length > 1;
+  const singleAssignedBranch = !canViewBranchSwitcher && visibleBranches.length === 1 ? visibleBranches[0] : null;
+
   const isAllBranches = currentBranchId === ALL_BRANCHES;
   const readAll = branchSystemReady && isAllBranches && canViewAllBranches;
-  const fallbackBranchId = visibleBranches.find((b) => b.isDefault)?.id || visibleBranches[0]?.id || defaultBranch?.id || null;
+  const fallbackBranchId = visibleBranches.find((b) => b.isDefault)?.id || visibleBranches[0]?.id || null;
   const effectiveBranchId = isAllBranches && canViewAllBranches
     ? null
     : isAllBranches
@@ -297,6 +299,8 @@ export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     multiBranchEnabled,
     branchSystemReady,
     canViewAllBranches,
+    canViewBranchSwitcher,
+    singleAssignedBranch,
     setCurrentBranchId,
     canWrite,
     refreshBranches,
@@ -315,6 +319,8 @@ export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     multiBranchEnabled,
     branchSystemReady,
     canViewAllBranches,
+    canViewBranchSwitcher,
+    singleAssignedBranch,
     setCurrentBranchId,
     canWrite,
     refreshBranches,
