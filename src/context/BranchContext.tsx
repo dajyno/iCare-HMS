@@ -257,6 +257,22 @@ export const BranchProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     // Catch refetch errors so a failed background invalidation cannot surface
     // as an unhandled error that leaves the UI looking stuck.
     void queryClient.invalidateQueries().catch(() => undefined);
+
+    // Global safety net: a branch switch can tear down mounted dialogs while a
+    // portal/overlay is mid-transition, leaving body scroll/pointer lock behind.
+    // Only clear when no dialog is actually mounted.
+    const frame = requestAnimationFrame(() => {
+      const mountedDialogs = document.querySelectorAll(
+        '[data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="dialog-sheet-content"], [data-slot="sheet-content"]'
+      );
+      if (mountedDialogs.length === 0) {
+        document.body.style.overflow = "";
+        document.body.style.pointerEvents = "";
+        document.documentElement.style.overflow = "";
+        document.documentElement.style.pointerEvents = "";
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, [currentBranchId, branchSystemReady, tenant?.tenantId, allowedBranchIdsKey, queryClient]);
 
   useEffect(() => () => setBranchScope({

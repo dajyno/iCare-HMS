@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getBranchScope, supabase } from "@/src/lib/supabase";
 import { adminSupabase } from "@/src/lib/adminSupabase";
 import { useGlobalSettings } from "@/src/context/GlobalSettingsContext";
+import { useBranch, ALL_BRANCHES } from "@/src/context/BranchContext";
 import {
   Users,
   ClipboardList,
@@ -21,6 +22,8 @@ import {
   AlertCircle,
   MapPin,
   MessageSquare,
+  Building2,
+  Lock,
 } from "lucide-react";
 import type { WardConfig } from "@/src/pages/Inpatient/inpatientTypes";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -191,6 +194,15 @@ const Overview = () => {
   const [admitModalOpen, setAdmitModalOpen] = useState(false);
   const [wardConfiguration, setWardConfiguration] = useState<WardConfig[]>([]);
   const [attendingDoctors, setAttendingDoctors] = useState<string[]>([]);
+  const {
+    visibleBranches,
+    currentBranchId,
+    setCurrentBranchId,
+    branchSystemReady,
+    canViewAllBranches,
+    canWrite,
+    loading: branchLoading,
+  } = useBranch();
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 60000);
@@ -406,26 +418,60 @@ const Overview = () => {
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       {/* Header */}
-      <div className="flex flex-col gap-1 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            {settings.hospitalName || "iCare Medical Center"}
-          </h1>
-          <div className="mt-0.5 flex items-center gap-1.5 text-sm text-slate-500">
-            <MapPin className="h-3.5 w-3.5" />
-            <span>{settings.hospitalAddress || "123 Healthcare Avenue, Medical District"}</span>
+      <div className="flex flex-col gap-3 border-b border-slate-200 pb-4">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              {settings.hospitalName || "iCare Medical Center"}
+            </h1>
+            <div className="mt-0.5 flex items-center gap-1.5 text-sm text-slate-500">
+              <MapPin className="h-3.5 w-3.5" />
+              <span>{settings.hospitalAddress || "123 Healthcare Avenue, Medical District"}</span>
+            </div>
+          </div>
+          <div className="mt-2 flex items-center gap-3 text-sm sm:mt-0">
+            <div className="flex items-center gap-1.5 text-slate-600">
+              <Calendar className="h-4 w-4" />
+              <span className="font-medium">{dateStr}</span>
+            </div>
+            <div className="flex items-center gap-1.5 text-slate-600">
+              <Clock className="h-4 w-4" />
+              <span className="font-mono font-medium">{timeStr}</span>
+            </div>
           </div>
         </div>
-        <div className="mt-2 flex items-center gap-3 text-sm sm:mt-0">
-          <div className="flex items-center gap-1.5 text-slate-600">
-            <Calendar className="h-4 w-4" />
-            <span className="font-medium">{dateStr}</span>
+
+        {branchSystemReady && !branchLoading && visibleBranches.length > 0 && (
+          <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-sky-600" />
+                <p className="text-sm font-semibold text-slate-800">Active branch</p>
+                {!canWrite && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-amber-200">
+                    <Lock className="h-3 w-3" /> Read only
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Switch branches here. Data across the app follows the selected branch.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Active branch"
+                value={currentBranchId}
+                onChange={(e) => setCurrentBranchId(e.target.value)}
+                className="h-9 min-w-[220px] rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100"
+              >
+                {canViewAllBranches && <option value={ALL_BRANCHES}>All Branches</option>}
+                {visibleBranches.map((branch) => (
+                  <option key={branch.id} value={branch.id}>{branch.name}</option>
+                ))}
+              </select>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5 text-slate-600">
-            <Clock className="h-4 w-4" />
-            <span className="font-mono font-medium">{timeStr}</span>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Main grid: 75% workspace + 25% sidebar */}

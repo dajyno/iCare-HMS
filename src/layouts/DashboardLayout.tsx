@@ -32,7 +32,7 @@ import { cn } from "@/lib/utils";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import NotificationBell from "@/src/components/NotificationBell";
 import BottomNav from "@/src/components/BottomNav";
-import BranchSelector from "@/src/components/BranchSelector";
+
 import { useBranch, ALL_BRANCHES } from "@/src/context/BranchContext";
 
 const navEntrance = {
@@ -428,7 +428,6 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </Sheet>
 
           <div className="flex items-center gap-3 sm:gap-6 flex-1 sm:flex-none sm:ml-auto">
-            <BranchSelector />
             <div className="relative flex-1 sm:flex-none" ref={searchRef}>
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 z-10" />
               <input
