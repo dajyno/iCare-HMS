@@ -95,6 +95,21 @@ const InventoryMatrix = () => {
     setAddOpen(false);
     setUploadOpen(false);
     setEditItem(null);
+
+    // Defensive cleanup: Base UI normally restores these itself, but if a
+    // controlled dialog is torn down mid-transition it can leave the body
+    // non-interactive while scroll containers still work. Only clear when no
+    // dialog is actually mounted.
+    const frame = requestAnimationFrame(() => {
+      const mountedDialogs = document.querySelectorAll(
+        '[data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="dialog-sheet-content"]'
+      );
+      if (mountedDialogs.length === 0) {
+        document.body.style.overflow = "";
+        document.documentElement.style.pointerEvents = "";
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, [currentBranchId]);
 
   const columns = useMemo(
@@ -410,7 +425,11 @@ const InventoryMatrix = () => {
 
       <AddItemDialog open={addOpen} onOpenChange={setAddOpen} />
       <UploadCsvDialog open={uploadOpen} onOpenChange={setUploadOpen} />
-      <EditItemDialog item={editItem} open={!!editItem} onOpenChange={(open) => { if (!open) setEditItem(null); }} />
+      <EditItemDialog
+        item={editItem}
+        open={!!editItem}
+        onOpenChange={(open) => { if (!open) setEditItem(null); }}
+      />
     </div>
   );
 };

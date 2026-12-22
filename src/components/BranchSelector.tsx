@@ -3,9 +3,9 @@ import { Building2, Lock } from "lucide-react";
 import { useBranch, ALL_BRANCHES } from "../context/BranchContext";
 
 const BranchSelector: React.FC = () => {
-  const { activeBranches, currentBranchId, setCurrentBranchId, branchSystemReady, canViewAllBranches, canWrite, loading } = useBranch();
+  const { visibleBranches, currentBranchId, setCurrentBranchId, branchSystemReady, canViewAllBranches, canWrite, loading } = useBranch();
 
-  if (!branchSystemReady || loading || activeBranches.length === 0) return null;
+  if (!branchSystemReady || loading || visibleBranches.length === 0) return null;
   const readOnly = !canWrite;
 
   return (
@@ -18,7 +18,7 @@ const BranchSelector: React.FC = () => {
         className="h-8 max-w-[190px] rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-sm outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100"
       >
         {canViewAllBranches && <option value={ALL_BRANCHES}>All Branches</option>}
-        {activeBranches.map((branch) => (
+        {visibleBranches.map((branch) => (
           <option key={branch.id} value={branch.id}>{branch.name}</option>
         ))}
       </select>

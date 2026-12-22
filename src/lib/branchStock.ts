@@ -1,4 +1,4 @@
-import { getCurrentTenantId, supabase } from "./supabase";
+import { getCurrentTenantId, getBranchScope, supabase } from "./supabase";
 
 const BRANCH_STOCK_COLUMNS = [
   "id",
@@ -36,10 +36,21 @@ export function isMissingBranchInventoryError(error: any): boolean {
   );
 }
 
+function assertStockBranchAllowed(branchId: string) {
+  const { allowedBranchIds } = getBranchScope();
+  if (allowedBranchIds && !allowedBranchIds.includes(branchId)) {
+    throw new Error("You are not assigned to the selected branch.");
+  }
+}
+
 async function readBranchStockRows(branchId?: string): Promise<BranchStockRow[] | null> {
   try {
+    const { allowedBranchIds } = getBranchScope();
+    if (branchId && allowedBranchIds && !allowedBranchIds.includes(branchId)) return [];
+    if (!branchId && allowedBranchIds && allowedBranchIds.length === 0) return [];
     let query = (supabase as any).from("branch_inventory").select(BRANCH_STOCK_COLUMNS);
     if (branchId) query = query.eq("branch_id", branchId);
+    else if (allowedBranchIds) query = query.in("branch_id", allowedBranchIds);
     const { data, error } = await query;
     if (error) {
       if (isMissingBranchInventoryError(error)) return null;
@@ -158,6 +169,7 @@ export async function upsertBranchMedicationStock(
   quantity: number,
   reorderLevel?: number
 ): Promise<boolean> {
+  assertStockBranchAllowed(writeBranchId);
   try {
     const tenantId = await getTenantIdForBranch(writeBranchId);
     if (tenantId) {
@@ -239,6 +251,7 @@ export async function adjustBranchMedicationStock(
     return false;
   }
   if (!writeBranchId) throw new Error("Select a specific branch before adjusting stock.");
+  assertStockBranchAllowed(writeBranchId);
 
   try {
     const tenantId = await getTenantIdForBranch(writeBranchId);

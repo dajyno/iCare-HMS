@@ -94,6 +94,8 @@ interface BranchScope {
   readAll: boolean;
   writeBranchId: string | null;
   schemaReady: boolean;
+  /** Null for admins; otherwise the exact branches this user may access. */
+  allowedBranchIds: string[] | null;
 }
 
 let _branchScope: BranchScope = {
@@ -102,6 +104,7 @@ let _branchScope: BranchScope = {
   readAll: true,
   writeBranchId: null,
   schemaReady: false,
+  allowedBranchIds: null,
 };
 
 let _branchSchemaProbe: Promise<boolean> | null = null;
@@ -160,6 +163,11 @@ function assertBranchWritesAllowed(table: string) {
   if (BRANCH_SCOPED_TABLES.has(table) && !_branchScope.writeBranchId) {
     throw new Error(`Select a specific branch before changing ${table}.`);
   }
+  const allowed = _branchScope.allowedBranchIds;
+  const branchId = _branchScope.writeBranchId;
+  if (allowed && branchId && !allowed.includes(branchId)) {
+    throw new Error("You are not assigned to the selected branch.");
+  }
 }
 
 /** Wraps a query builder in a nested Proxy that auto-adds tenant/branch filtering. */
@@ -167,7 +175,11 @@ function addTenantFilter(table: string, builder: any): any {
   const tenantId = _currentTenantId;
   const branchScope = _branchScope;
   const schemaReady = branchScope.enabled && branchScope.schemaReady;
-  const branchId = schemaReady && !branchScope.readAll ? branchScope.branchId : null;
+  const requestedBranchId = schemaReady && !branchScope.readAll ? branchScope.branchId : null;
+  const allowed = branchScope.allowedBranchIds;
+  const branchId = requestedBranchId && allowed && !allowed.includes(requestedBranchId)
+    ? allowed[0] || null
+    : requestedBranchId;
   const branchTable = schemaReady && BRANCH_SCOPED_TABLES.has(table);
   const tenantActive = !!tenantId && !SKIP_TENANT_TABLES.has(table);
   if (!tenantActive && !branchTable) return builder;
