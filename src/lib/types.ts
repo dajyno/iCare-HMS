@@ -1,10 +1,12 @@
+import type { RoleName } from "./roles";
+
 export interface User {
   id: string;
   tenantId?: string | null;
   fullName: string;
   email: string;
   phone?: string | null;
-  role: "SuperAdmin" | "HospitalAdmin" | "ChiefMedicalOfficer" | "Doctor" | "Nurse" | "LabTechnician" | "Pharmacist" | "Radiologist" | "Accountant" | "FrontDesk" | "Administrator";
+  role: RoleName;
   departmentId?: string | null;
   status: "active" | "inactive" | "suspended";
   lastLogin?: string | null;

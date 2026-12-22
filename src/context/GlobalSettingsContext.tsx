@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import type { GlobalSettings } from "@/src/types/globalSettings";
-import { getDefaultSettings } from "@/src/lib/globalSettings";
+import { getDefaultSettings, migrateRbacMatrix } from "@/src/lib/globalSettings";
 import { fetchSettings, upsertSettings } from "@/src/services/globalSettingsService";
 import { supabase } from "@/src/lib/supabase";
 import { setHospitalName } from "@/src/lib/hospitalConfig";
@@ -24,7 +24,9 @@ function loadLocalCache(tenantId?: string | null): GlobalSettings | null {
   try {
     const raw = localStorage.getItem(localKey(tenantId));
     if (!raw) return null;
-    return JSON.parse(raw) as GlobalSettings;
+    const parsed = JSON.parse(raw) as GlobalSettings;
+    const matrix = migrateRbacMatrix(parsed.rbacMatrix as any);
+    return matrix ? { ...parsed, rbacMatrix: matrix } : parsed;
   } catch {
     return null;
   }
@@ -55,7 +57,7 @@ async function fetchTenantHospitalName(tenantId: string): Promise<string | null>
     ]);
     const defaults = getDefaultSettings();
     const merged = { ...defaults, ...(db || {}) };
-    merged.rbacMatrix = { ...defaults.rbacMatrix, ...(db?.rbacMatrix || {}) };
+    merged.rbacMatrix = migrateRbacMatrix(db?.rbacMatrix as any) || defaults.rbacMatrix;
     // Use tenants table as fallback only when global_settings has not been customized
     const isDefaultName = !db?.hospitalName || db.hospitalName === defaults.hospitalName;
     if (isDefaultName && hospitalName) merged.hospitalName = hospitalName;

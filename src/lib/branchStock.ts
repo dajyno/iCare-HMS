@@ -1,4 +1,4 @@
-import { supabase } from "./supabase";
+import { getCurrentTenantId, getBranchScope, supabase } from "./supabase";
 
 const BRANCH_STOCK_COLUMNS = [
   "id",
@@ -36,10 +36,21 @@ export function isMissingBranchInventoryError(error: any): boolean {
   );
 }
 
+function assertStockBranchAllowed(branchId: string) {
+  const { allowedBranchIds } = getBranchScope();
+  if (allowedBranchIds && !allowedBranchIds.includes(branchId)) {
+    throw new Error("You are not assigned to the selected branch.");
+  }
+}
+
 async function readBranchStockRows(branchId?: string): Promise<BranchStockRow[] | null> {
   try {
+    const { allowedBranchIds } = getBranchScope();
+    if (branchId && allowedBranchIds && !allowedBranchIds.includes(branchId)) return [];
+    if (!branchId && allowedBranchIds && allowedBranchIds.length === 0) return [];
     let query = (supabase as any).from("branch_inventory").select(BRANCH_STOCK_COLUMNS);
     if (branchId) query = query.eq("branch_id", branchId);
+    else if (allowedBranchIds) query = query.in("branch_id", allowedBranchIds);
     const { data, error } = await query;
     if (error) {
       if (isMissingBranchInventoryError(error)) return null;
@@ -130,6 +141,27 @@ async function adjustLegacyMedicationStock(medicationId: string, quantityDelta: 
   if (error) throw new Error(error.message);
 }
 
+function isMissingRpcError(error: any): boolean {
+  const code = error?.code;
+  const message = String(error?.message || "");
+  return (
+    code === "PGRST202" ||
+    code === "42883" ||
+    (/function .* does not exist/i.test(message) && /adjust_branch_medication_stock|set_branch_medication_stock/i.test(message))
+  );
+}
+
+async function getTenantIdForBranch(branchId: string): Promise<string | null> {
+  const tenantId = getCurrentTenantId();
+  if (tenantId) return tenantId;
+  const { data } = await (supabase as any)
+    .from("branches")
+    .select("tenant_id")
+    .eq("id", branchId)
+    .maybeSingle();
+  return data?.tenant_id ?? null;
+}
+
 /** Returns true when stock was saved per branch, false when legacy stock was used. */
 export async function upsertBranchMedicationStock(
   writeBranchId: string,
@@ -137,7 +169,22 @@ export async function upsertBranchMedicationStock(
   quantity: number,
   reorderLevel?: number
 ): Promise<boolean> {
+  assertStockBranchAllowed(writeBranchId);
   try {
+    const tenantId = await getTenantIdForBranch(writeBranchId);
+    if (tenantId) {
+      const { error: rpcError } = await (supabase as any).rpc("set_branch_medication_stock", {
+        p_tenant_id: tenantId,
+        p_branch_id: writeBranchId,
+        p_medication_id: medicationId,
+        p_quantity: quantity,
+        p_reorder_level: reorderLevel ?? null,
+      });
+      if (!rpcError) return true;
+      if (!isMissingRpcError(rpcError) && !isMissingBranchInventoryError(rpcError)) throw rpcError;
+      // fall through to legacy upsert when RPC is unavailable
+    }
+
     const { data: existing, error: readError } = await (supabase as any)
       .from("branch_inventory")
       .select("id, reorder_level")
@@ -171,6 +218,18 @@ export async function upsertBranchMedicationStock(
     });
     if (error) {
       if (isMissingBranchInventoryError(error)) return false;
+      // Unique violation from concurrent insert: retry as update.
+      if (error?.code === "23505") {
+        const payload: Record<string, number> = { quantity };
+        if (reorderLevel !== undefined) payload.reorder_level = reorderLevel;
+        const { error: retryError } = await (supabase as any)
+          .from("branch_inventory")
+          .update(payload)
+          .eq("branch_id", writeBranchId)
+          .eq("medication_id", medicationId);
+        if (retryError) throw retryError;
+        return true;
+      }
       throw error;
     }
     return true;
@@ -192,8 +251,22 @@ export async function adjustBranchMedicationStock(
     return false;
   }
   if (!writeBranchId) throw new Error("Select a specific branch before adjusting stock.");
+  assertStockBranchAllowed(writeBranchId);
 
   try {
+    const tenantId = await getTenantIdForBranch(writeBranchId);
+    if (tenantId) {
+      const { error: rpcError } = await (supabase as any).rpc("adjust_branch_medication_stock", {
+        p_tenant_id: tenantId,
+        p_branch_id: writeBranchId,
+        p_medication_id: medicationId,
+        p_quantity_delta: quantityDelta,
+      });
+      if (!rpcError) return true;
+      if (!isMissingRpcError(rpcError) && !isMissingBranchInventoryError(rpcError)) throw rpcError;
+      // fall through to legacy read-modify-write when RPC is unavailable
+    }
+
     const { data: stock, error: readError } = await (supabase as any)
       .from("branch_inventory")
       .select("id, quantity")
@@ -234,6 +307,24 @@ export async function adjustBranchMedicationStock(
       if (isMissingBranchInventoryError(error)) {
         await adjustLegacyMedicationStock(medicationId, quantityDelta);
         return false;
+      }
+      // Concurrent first insert: retry as a read+update.
+      if (error?.code === "23505") {
+        const { data: retryStock, error: retryReadError } = await (supabase as any)
+          .from("branch_inventory")
+          .select("id, quantity")
+          .eq("branch_id", writeBranchId)
+          .eq("medication_id", medicationId)
+          .maybeSingle();
+        if (retryReadError) throw retryReadError;
+        const retryNext = Math.max(Number(retryStock?.quantity ?? 0) + quantityDelta, 0);
+        const { error: retryUpdateError } = await (supabase as any)
+          .from("branch_inventory")
+          .update({ quantity: retryNext })
+          .eq("branch_id", writeBranchId)
+          .eq("medication_id", medicationId);
+        if (retryUpdateError) throw retryUpdateError;
+        return true;
       }
       throw error;
     }

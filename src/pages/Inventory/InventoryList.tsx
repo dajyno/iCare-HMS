@@ -21,7 +21,7 @@ import { Input } from "@/components/ui/input";
 
 const InventoryList = () => {
   const [searchTerm, setSearchTerm] = useState("");
-  const { currentBranchId, branchSystemReady } = useBranch();
+  const { currentBranchId, branchSystemReady, canWrite } = useBranch();
   const branchStockReady = branchSystemReady;
   const scopedBranchId = currentBranchId === ALL_BRANCHES ? null : currentBranchId;
 
@@ -85,7 +85,13 @@ const InventoryList = () => {
         </div>
         <div className="flex flex-wrap gap-3">
           <Button variant="outline" className="w-full sm:w-auto"><Truck className="w-4 h-4 mr-2" /> Suppliers</Button>
-          <Button className="bg-blue-600 hover:bg-blue-700 font-bold w-full sm:w-auto"><Plus className="w-4 h-4 mr-2" /> Add Item</Button>
+          <Button
+            className="bg-blue-600 hover:bg-blue-700 font-bold w-full sm:w-auto"
+            disabled={!canWrite}
+            title={!canWrite ? "Select a specific branch to add inventory." : undefined}
+          >
+            <Plus className="w-4 h-4 mr-2" /> Add Item
+          </Button>
         </div>
       </div>
 

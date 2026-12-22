@@ -46,7 +46,9 @@ import { useCheckSeatLimit } from "@/src/hooks/useSeatLimit";
 import UpgradeSubscriptionModal from "@/src/components/UpgradeSubscriptionModal";
 import { useStaff } from "./StaffContext";
 import { useBranch, useBranchWriteGuard } from "@/src/context/BranchContext";
-import { DEPARTMENT_CATEGORIES, getPositionsForDepartment, CLINICIAN_POSITIONS, mapPositionToRole } from "./data";
+import { DEPARTMENT_CATEGORIES, getPositionsForDepartment, CLINICIAN_POSITIONS, getStaffRole } from "./data";
+import { normalizeRole } from "@/src/lib/roles";
+import RoleSelect from "./RoleSelect";
 import { toast } from "sonner";
 
 const STATUS_STYLES: Record<string, string> = {
@@ -98,6 +100,7 @@ export default function StaffProfile() {
   const [phone, setPhone] = useState("");
   const [profilePicture, setProfilePicture] = useState("");
   const [canLogin, setCanLogin] = useState(false);
+  const [role, setRole] = useState("Admin");
   const [password, setPassword] = useState("");
   const [availabilityStatus, setAvailabilityStatus] = useState("");
   const [primaryBranchId, setPrimaryBranchId] = useState("");
@@ -114,6 +117,7 @@ export default function StaffProfile() {
       setPhone(staff.phone);
       setProfilePicture(staff.profilePicture);
       setCanLogin(staff.canLogin);
+      setRole(getStaffRole(staff));
       setPassword(staff.password);
       setAvailabilityStatus(staff.availability_status);
       setPrimaryBranchId(staff.primaryBranchId || "");
@@ -162,7 +166,7 @@ export default function StaffProfile() {
     (!!staff.authUserId && user.id === staff.authUserId) ||
     (!!user.email && !!staff.email && user.email.toLowerCase() === staff.email.toLowerCase())
   );
-  const staffRole: string = mapPositionToRole(staff.position);
+  const staffRole: string = normalizeRole(role) || getStaffRole(staff);
 
   const handlePictureUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -194,6 +198,7 @@ export default function StaffProfile() {
       email,
       phone,
       profilePicture,
+      role: staffRole,
       is_clinician: CLINICIAN_POSITIONS.includes(position),
       ...(branchSupportReady
         ? { primaryBranchId: primaryBranchId || null, branchIds: additionalBranchIds }
@@ -213,7 +218,7 @@ export default function StaffProfile() {
       if (existingUser) {
         const { error: userError } = await adminSupabase
           .from("users")
-          .update({ full_name: name, role: mapPositionToRole(position) })
+          .update({ full_name: name, role: staffRole })
           .eq("id", staff.authUserId);
         if (userError) {
           console.error("Failed to sync to users table:", userError);
@@ -238,6 +243,7 @@ export default function StaffProfile() {
     await updateRecord(staff.staff_id, {
       canLogin,
       password: canLogin ? password : "",
+      role: staffRole,
       availability_status: availabilityStatus as any,
     });
 
@@ -362,6 +368,7 @@ export default function StaffProfile() {
   const settingsChanged =
     canLogin !== staff.canLogin ||
     (canLogin && password !== staff.password) ||
+    staffRole !== getStaffRole(staff) ||
     availabilityStatus !== staff.availability_status;
 
   const nameParts = name.split(" ");
@@ -668,21 +675,30 @@ export default function StaffProfile() {
                   </div>
 
                   {canLogin && (
-                    <div className="space-y-1.5 pl-1">
-                      <Label htmlFor="edPassword">
-                        Set Password{" "}
-                        <span className="text-xs text-slate-400 font-normal">
-                          (minimum 6 characters)
-                        </span>
-                      </Label>
-                      <Input
-                        id="edPassword"
-                        type="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Enter a password for this staff"
-                        minLength={6}
-                      />
+                    <div className="space-y-4 pl-1">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="edRole">System Role</Label>
+                        <RoleSelect id="edRole" value={staffRole} onValueChange={setRole} />
+                        <p className="text-xs text-slate-400">
+                          HospitalAdmin is a senior role with full access. Admin uses the RBAC matrix permissions.
+                        </p>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="edPassword">
+                          Set Password{" "}
+                          <span className="text-xs text-slate-400 font-normal">
+                            (minimum 6 characters)
+                          </span>
+                        </Label>
+                        <Input
+                          id="edPassword"
+                          type="password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Enter a password for this staff"
+                          minLength={6}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>

@@ -20,6 +20,7 @@ import { detectConflicts } from "./hooks";
 import { STATUS_COLORS, STATUS_LABELS } from "./types";
 import type { Appointment } from "@/src/lib/types";
 import type { DoctorSlot } from "./hooks";
+import { ALL_BRANCHES, useBranch } from "@/src/context/BranchContext";
 
 const AppointmentList = () => {
   const [selectedDate, setSelectedDate] = useState(new Date());
@@ -28,6 +29,7 @@ const AppointmentList = () => {
   const [editingAppointment, setEditingAppointment] = useState<Appointment | null>(null);
   const [showConflictSidebar, setShowConflictSidebar] = useState(false);
   const [prefillSlot, setPrefillSlot] = useState<{ doctor: DoctorSlot; time: string } | null>(null);
+  const { canWrite } = useBranch();
 
   const { data: appointments = [] } = useAppointments(selectedDate);
   const { data: doctors = [], isLoading: doctorsLoading, isError: doctorsError } = useDoctors();
@@ -49,13 +51,14 @@ const AppointmentList = () => {
 
   const handleSlotClick = useCallback(
     (doctorId: string, time: string) => {
+      if (!canWrite) return;
       const doctor = doctors.find((d) => d.id === doctorId);
       if (doctor) {
         setPrefillSlot({ doctor, time });
         setShowNewModal(true);
       }
     },
-    [doctors]
+    [doctors, canWrite]
   );
 
   const handleAppointmentClick = useCallback((appointment: Appointment) => {
@@ -65,6 +68,7 @@ const AppointmentList = () => {
   const updateAppt = useUpdateAppointment();
   const handleDragEnd = useCallback(
     (appointmentId: string, newDoctorId: string, newStartTime: string, newEndTime: string) => {
+      if (!canWrite) return;
       updateAppt.mutate({
         id: appointmentId,
         doctorId: newDoctorId,
@@ -72,7 +76,7 @@ const AppointmentList = () => {
         endTime: newEndTime,
       });
     },
-    [updateAppt]
+    [updateAppt, canWrite]
   );
 
   const handleCloseEdit = useCallback(() => {
@@ -117,10 +121,13 @@ const AppointmentList = () => {
 
           <button
             onClick={() => {
+              if (!canWrite) return;
               setPrefillSlot(null);
               setShowNewModal(true);
             }}
-            className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-colors"
+            disabled={!canWrite}
+            title={!canWrite ? "Select a specific branch to book appointments." : undefined}
+            className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Plus className="w-4 h-4" />
             Book

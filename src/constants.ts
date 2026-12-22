@@ -32,7 +32,7 @@ export const ROLES = {
   RADIOLOGIST: "Radiologist",
   ACCOUNTANT: "Accountant",
   FRONT_DESK: "FrontDesk",
-  ADMINISTRATOR: "Administrator",
+  ADMIN: "Admin",
 };
 
 /*

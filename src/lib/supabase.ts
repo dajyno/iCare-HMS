@@ -94,6 +94,8 @@ interface BranchScope {
   readAll: boolean;
   writeBranchId: string | null;
   schemaReady: boolean;
+  /** Null for admins; otherwise the exact branches this user may access. */
+  allowedBranchIds: string[] | null;
 }
 
 let _branchScope: BranchScope = {
@@ -102,6 +104,7 @@ let _branchScope: BranchScope = {
   readAll: true,
   writeBranchId: null,
   schemaReady: false,
+  allowedBranchIds: null,
 };
 
 let _branchSchemaProbe: Promise<boolean> | null = null;
@@ -151,14 +154,24 @@ function addBranchScopeArgs(args: any[]): any[] {
   return args;
 }
 
+const NO_BRANCH_ACCESS_ID = "00000000-0000-0000-0000-000000000000";
+
 function assertBranchWritesAllowed(table: string) {
   if (!_branchScope.enabled || !_branchScope.schemaReady) return;
   if (_branchScope.readAll) {
     if (READ_ONLY_WRITE_BYPASS_TABLES.has(table)) return;
     throw new Error(`All Branches is a read-only overview. Select a specific branch before changing ${table}.`);
   }
+  const allowed = _branchScope.allowedBranchIds;
+  if (allowed && allowed.length === 0) {
+    throw new Error("You are not assigned to any branch.");
+  }
   if (BRANCH_SCOPED_TABLES.has(table) && !_branchScope.writeBranchId) {
     throw new Error(`Select a specific branch before changing ${table}.`);
+  }
+  const branchId = _branchScope.writeBranchId;
+  if (allowed && branchId && !allowed.includes(branchId)) {
+    throw new Error("You are not assigned to the selected branch.");
   }
 }
 
@@ -167,8 +180,16 @@ function addTenantFilter(table: string, builder: any): any {
   const tenantId = _currentTenantId;
   const branchScope = _branchScope;
   const schemaReady = branchScope.enabled && branchScope.schemaReady;
-  const branchId = schemaReady && !branchScope.readAll ? branchScope.branchId : null;
+  const requestedBranchId = schemaReady && !branchScope.readAll ? branchScope.branchId : null;
+  const allowed = branchScope.allowedBranchIds;
   const branchTable = schemaReady && BRANCH_SCOPED_TABLES.has(table);
+  // Fail closed: a user with zero assigned branches must never fall back to
+  // tenant-wide reads. An impossible UUID yields empty result sets safely.
+  const branchId = allowed && allowed.length === 0 && branchTable
+    ? NO_BRANCH_ACCESS_ID
+    : requestedBranchId && allowed && !allowed.includes(requestedBranchId)
+      ? allowed[0] || NO_BRANCH_ACCESS_ID
+      : requestedBranchId;
   const tenantActive = !!tenantId && !SKIP_TENANT_TABLES.has(table);
   if (!tenantActive && !branchTable) return builder;
 

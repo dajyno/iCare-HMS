@@ -26,7 +26,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useStaff } from "./StaffContext";
 import { useBranchWriteGuard } from "@/src/context/BranchContext";
-import { POSITION_FILTERS, mapPositionToRole } from "./data";
+import { POSITION_FILTERS, getStaffRole } from "./data";
+import { saveCustomAccount } from "@/src/lib/accountsStore";
 import AddStaffModal from "./AddStaffDrawer";
 import StaffUploadModal from "./StaffUploadModal";
 import Pagination from "@/components/ui/pagination";
@@ -86,7 +87,7 @@ export default function StaffList() {
   const enableLoginForStaff = async (staff: StaffRecord) => {
     try { assertBranchWritable(); } catch (err: any) { return { error: err?.message || "Read-only" }; }
     if (!staff.email) return { error: "Missing email" };
-    const role = mapPositionToRole(staff.position);
+    const role = getStaffRole(staff);
     const tenantId = getCurrentTenantId();
 
     let authUserId = staff.authUserId;
@@ -130,9 +131,12 @@ export default function StaffList() {
       await adminSupabase.from("users").update({ role, full_name: staff.name }).eq("id", authUserId);
     }
 
+    saveCustomAccount(staff.email, { name: staff.name, role });
+
     const update = await updateRecord(staff.staff_id, {
       canLogin: true,
       password: DEFAULT_PASSWORD,
+      role,
       ...(authUserId ? { authUserId } : {}),
     } as any);
     if ((update as any)?.error) return { error: (update as any).error };
@@ -338,6 +342,19 @@ export default function StaffList() {
           >
             {info.getValue()}
           </Badge>
+        ),
+      }),
+      columnHelper.display({
+        id: "role",
+        header: () => (
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            System Role
+          </span>
+        ),
+        cell: (info) => (
+          <span className="text-sm text-slate-700">
+            {getStaffRole(info.row.original)}
+          </span>
         ),
       }),
       columnHelper.accessor("canLogin", {
