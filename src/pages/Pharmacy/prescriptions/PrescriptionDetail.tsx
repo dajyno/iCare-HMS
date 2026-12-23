@@ -1,9 +1,13 @@
 import { useState, useMemo, useCallback } from "react";
 import { motion } from "motion/react";
-import { Pill, Calendar, User, Hash, X, CheckCircle2, Loader2, FileText, AlertCircle, Clock } from "lucide-react";
+import { Pill, Calendar, User, Hash, CheckCircle2, Loader2, FileText, AlertCircle, Clock } from "lucide-react";
 import { format } from "date-fns";
-import { DialogClose } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import {
+  DetailDialogBody,
+  DetailDialogFooter,
+  DetailDialogHeader,
+} from "@/components/ui/detail-dialog";
 import PrescriptionBadge from "./PrescriptionBadge";
 import { useDispense } from "../hooks";
 import type { PharmacyPrescription } from "../types";
@@ -24,6 +28,13 @@ const PrescriptionDetail = ({
   const isUnpaid = prescription.orderStatus === "Unpaid";
   const isCompleted = prescription.orderStatus === "All Completed";
   const canDispense = isPaid && !dispensed;
+
+  const initials =
+    prescription.patientName
+      .split(" ")
+      .map((n) => n[0])
+      .join("")
+      .slice(0, 2) || "RX";
 
   const activePrescription = useMemo(() => ({
     ...prescription,
@@ -63,71 +74,94 @@ const PrescriptionDetail = ({
     }
   };
 
+  const header = (
+    <DetailDialogHeader
+      leading={
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sky-100 text-sm font-bold text-sky-700">
+          {initials}
+        </div>
+      }
+      title={prescription.patientName}
+      subtitle={
+        <span className="font-mono text-[11px] text-slate-500">
+          {prescription.patientCode}
+        </span>
+      }
+      badge={<PrescriptionBadge status={prescription.orderStatus} />}
+    />
+  );
+
   if (dispensed) {
     return (
-      <div className="p-6 space-y-4">
-        <div className="flex items-center gap-2 text-emerald-600 text-sm font-semibold">
-          <CheckCircle2 className="w-4 h-4" />
-          <span>Dispensed successfully</span>
-        </div>
-        <p className="text-xs text-slate-500">Stock has been deducted and prescription marked as completed.</p>
-        <Button className="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm h-10" onClick={onClose}>
-          Back to Queue
-        </Button>
-      </div>
+      <>
+        {header}
+        <DetailDialogBody className="space-y-4">
+          <div className="flex items-center gap-2 text-sm font-semibold text-emerald-600">
+            <CheckCircle2 className="h-4 w-4" />
+            <span>Dispensed successfully</span>
+          </div>
+          <p className="text-xs leading-relaxed text-slate-500">
+            Stock has been deducted and prescription marked as completed.
+          </p>
+        </DetailDialogBody>
+        <DetailDialogFooter>
+          <Button
+            className="h-10 w-full bg-slate-900 font-semibold text-white hover:bg-slate-800 sm:w-auto"
+            onClick={onClose}
+          >
+            Back to Queue
+          </Button>
+        </DetailDialogFooter>
+      </>
     );
   }
 
   return (
-    <div className="divide-y divide-slate-200/60">
-      <div className="flex items-center justify-between px-6 py-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-sky-100 text-sky-700 flex items-center justify-center font-bold text-sm">
-            {prescription.patientName.split(" ").map((n) => n[0]).join("").slice(0, 2)}
-          </div>
-          <div>
-            <h2 className="text-base font-bold text-slate-900">{prescription.patientName}</h2>
-            <p className="text-[11px] text-slate-500 font-mono">{prescription.patientCode}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <PrescriptionBadge status={prescription.orderStatus} />
-          <DialogClose className="text-slate-400 hover:text-slate-600 transition-colors">
-            <X className="w-4 h-4" />
-          </DialogClose>
-        </div>
-      </div>
+    <>
+      {header}
 
-      <div className="px-6 py-4 space-y-5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
-          <div className="flex items-center gap-2 text-sm text-slate-600">
-            <Hash className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="font-mono text-xs">{prescription.id.slice(0, 8).toUpperCase()}</span>
+      <DetailDialogBody className="space-y-5">
+        <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
+          <div className="flex min-w-0 items-center gap-2 text-sm text-slate-600">
+            <Hash className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <span className="break-all font-mono text-xs">
+              {prescription.id.slice(0, 8).toUpperCase()}
+            </span>
           </div>
-          <div className="flex items-center gap-2 text-sm text-slate-600">
-            <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="text-xs">{prescription.prescribedBy.startsWith("Doctor") ? "Attending Physician" : prescription.prescribedBy}</span>
+          <div className="flex min-w-0 items-center gap-2 text-sm text-slate-600">
+            <User className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <span className="break-words text-xs">
+              {prescription.prescribedBy.startsWith("Doctor")
+                ? "Attending Physician"
+                : prescription.prescribedBy}
+            </span>
           </div>
-          <div className="flex items-center gap-2 text-sm text-slate-600">
-            <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="text-xs">Rx: {format(new Date(prescription.prescriptionDate), "MMM dd, yyyy")}</span>
+          <div className="flex min-w-0 items-center gap-2 text-sm text-slate-600">
+            <Calendar className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <span className="text-xs">
+              Rx: {format(new Date(prescription.prescriptionDate), "MMM dd, yyyy h:mm a")}
+            </span>
           </div>
           {prescription.invoiceNumber && (
-            <div className="flex items-center gap-2 text-sm text-slate-600">
-              <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="font-mono text-xs">{prescription.invoiceNumber}</span>
+            <div className="flex min-w-0 items-center gap-2 text-sm text-slate-600">
+              <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <span className="break-all font-mono text-xs">{prescription.invoiceNumber}</span>
             </div>
           )}
           {isCompleted && (
             <div className="flex items-center gap-2 text-sm text-emerald-600">
-              <Clock className="w-3.5 h-3.5 shrink-0" />
-              <span className="text-xs font-semibold">Dispensed: {format(new Date(), "MMM dd, yyyy")}</span>
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+              <span className="text-xs font-semibold">
+                Dispensed: {format(new Date(), "MMM dd, yyyy")}
+              </span>
             </div>
           )}
         </div>
 
         <div>
-          <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Medications</h3>
+          <h3 className="mb-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            Medications
+          </h3>
           <div className="space-y-2">
             {activePrescription.items.map((item, i) => {
               const selected = item.qtyDispensed > 0;
@@ -136,7 +170,9 @@ const PrescriptionDetail = ({
                   key={i}
                   layout
                   className={`rounded-xl border p-3.5 transition-all ${
-                    selected ? "border-emerald-200/60 bg-emerald-50/40" : "border-slate-200/60 bg-white hover:border-slate-300"
+                    selected
+                      ? "border-emerald-200/60 bg-emerald-50/40"
+                      : "border-slate-200/60 bg-white hover:border-slate-300"
                   }`}
                 >
                   <div className="flex items-start gap-3">
@@ -144,6 +180,7 @@ const PrescriptionDetail = ({
                       onClick={() => toggleItem(i)}
                       className="mt-0.5 shrink-0"
                       disabled={!canDispense}
+                      aria-label={`${selected ? "Unselect" : "Select"} ${item.itemName}`}
                     >
                       <motion.div
                         layout
@@ -153,17 +190,23 @@ const PrescriptionDetail = ({
                             : { backgroundColor: "rgb(255 255 255)", borderColor: "rgb(203 213 225)" }
                         }
                         transition={{ type: "spring", mass: 0.5, damping: 12 }}
-                        className={`w-5 h-5 rounded-md border-2 flex items-center justify-center ${!canDispense ? "opacity-40 cursor-not-allowed" : ""}`}
+                        className={`flex h-5 w-5 items-center justify-center rounded-md border-2 ${
+                          !canDispense ? "cursor-not-allowed opacity-40" : ""
+                        }`}
                       >
                         {selected && (
                           <motion.svg
                             initial={{ pathLength: 0 }}
                             animate={{ pathLength: 1 }}
                             transition={{ duration: 0.2 }}
-                            viewBox="0 0 24 24" className="w-3 h-3 text-white"
+                            viewBox="0 0 24 24"
+                            className="h-3 w-3 text-white"
                           >
                             <motion.path
-                              fill="none" stroke="currentColor" strokeWidth={3} d="M5 13l4 4L19 7"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth={3}
+                              d="M5 13l4 4L19 7"
                               initial={{ pathLength: 0 }}
                               animate={{ pathLength: 1 }}
                               transition={{ duration: 0.25, delay: 0.1 }}
@@ -172,27 +215,59 @@ const PrescriptionDetail = ({
                         )}
                       </motion.div>
                     </button>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Pill className={`w-3.5 h-3.5 shrink-0 ${selected ? "text-emerald-500" : "text-sky-500"}`} />
-                          <span className={`font-semibold text-sm ${selected ? "text-emerald-800" : "text-slate-900"}`}>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-start gap-2">
+                          <Pill
+                            className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                              selected ? "text-emerald-500" : "text-sky-500"
+                            }`}
+                          />
+                          <span
+                            className={`break-words text-sm font-semibold ${
+                              selected ? "text-emerald-800" : "text-slate-900"
+                            }`}
+                          >
                             {item.itemName}
                           </span>
-                          {item.strength && <span className="text-[11px] font-mono text-slate-400">{item.strength}</span>}
+                          {item.strength && (
+                            <span className="text-[11px] font-mono text-slate-400">
+                              {item.strength}
+                            </span>
+                          )}
                         </div>
-                        <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">SKU: {item.sku}</span>
+                        <span className="whitespace-nowrap text-[11px] font-mono tabular-nums text-slate-400">
+                          SKU: {item.sku}
+                        </span>
                       </div>
                       <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
-                        <span><span className="font-medium text-slate-600">Dosage:</span> {item.dosage}</span>
-                        <span><span className="font-medium text-slate-600">Freq:</span> {item.frequency}</span>
-                        <span><span className="font-medium text-slate-600">Duration:</span> {item.duration}</span>
-                        <span><span className="font-medium text-slate-600">Route:</span> {item.route}</span>
-                        <span><span className="font-medium text-slate-600">Qty:</span> {item.qtyPrescribed}</span>
+                        <span>
+                          <span className="font-medium text-slate-600">Dosage:</span> {item.dosage}
+                        </span>
+                        <span>
+                          <span className="font-medium text-slate-600">Freq:</span> {item.frequency}
+                        </span>
+                        <span>
+                          <span className="font-medium text-slate-600">Duration:</span>{" "}
+                          {item.duration}
+                        </span>
+                        <span>
+                          <span className="font-medium text-slate-600">Route:</span> {item.route}
+                        </span>
+                        <span>
+                          <span className="font-medium text-slate-600">Qty:</span>{" "}
+                          {item.qtyPrescribed}
+                        </span>
                       </div>
-                      <div className="mt-1.5 flex items-center gap-3 text-[11px]">
-                        <span className="font-mono tabular-nums text-slate-500">Unit: ₦{item.unitPrice.toFixed(2)}</span>
-                        {selected && <span className="font-mono tabular-nums text-emerald-600 font-semibold">Sub: ₦{(item.qtyDispensed * item.unitPrice).toFixed(2)}</span>}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                        <span className="font-mono tabular-nums text-slate-500">
+                          Unit: ₦{item.unitPrice.toFixed(2)}
+                        </span>
+                        {selected && (
+                          <span className="font-mono font-semibold tabular-nums text-emerald-600">
+                            Sub: ₦{(item.qtyDispensed * item.unitPrice).toFixed(2)}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -203,51 +278,61 @@ const PrescriptionDetail = ({
         </div>
 
         {anyDispensed && canDispense && (
-          <div className="rounded-xl border border-slate-200/60 bg-slate-50/50 p-4 space-y-2">
-            <div className="border-t border-slate-200 pt-2 flex justify-between text-sm font-bold">
+          <div className="space-y-2 rounded-xl border border-slate-200/60 bg-slate-50/50 p-4">
+            <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-bold">
               <span className="text-slate-900">Total</span>
               <span className="font-mono tabular-nums text-sky-700">
-                ₦{activePrescription.items.reduce((s, i) => s + i.qtyDispensed * i.unitPrice, 0).toFixed(2)}
+                ₦
+                {activePrescription.items
+                  .reduce((s, i) => s + i.qtyDispensed * i.unitPrice, 0)
+                  .toFixed(2)}
               </span>
             </div>
           </div>
         )}
-      </div>
+      </DetailDialogBody>
 
-      <div className="px-6 py-4 bg-slate-50/30 space-y-3">
+      <DetailDialogFooter className="flex-col gap-3 sm:flex-col sm:items-stretch">
         {isUnpaid && (
-          <div className="flex items-center gap-2 text-xs text-amber-600 bg-amber-50 rounded-lg px-3 py-2">
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span>Awaiting payment — prescription will be available to dispense once marked as Paid in Billing.</span>
+          <div className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-600">
+            <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              Awaiting payment — prescription will be available to dispense once marked as Paid
+              in Billing.
+            </span>
           </div>
         )}
         {!canDispense && !isUnpaid && !isCompleted && (
-          <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-100 rounded-lg px-3 py-2">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <div className="flex items-start gap-2 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-500">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>Payment must be completed before dispensing.</span>
           </div>
         )}
         {dispenseError && (
-          <div className="flex items-start gap-2 text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">
-            <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <div className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{dispenseError}</span>
           </div>
         )}
         {canDispense && (
           <Button
-            className="w-full bg-sky-600 hover:bg-sky-700 text-white font-bold h-11 text-sm"
+            className="h-11 w-full bg-sky-600 text-sm font-bold text-white hover:bg-sky-700"
             disabled={dispense.isPending}
             onClick={handleDispense}
           >
             {dispense.isPending ? (
-              <span className="flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Dispensing...</span>
+              <span className="flex items-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" /> Dispensing...
+              </span>
             ) : (
-              <span className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4" /> Dispense & Log</span>
+              <span className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4" /> Dispense & Log
+              </span>
             )}
           </Button>
         )}
-      </div>
-    </div>
+      </DetailDialogFooter>
+    </>
   );
 };
 

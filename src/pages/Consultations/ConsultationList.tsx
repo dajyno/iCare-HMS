@@ -3,15 +3,23 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase, toCamel } from "@/src/lib/supabase";
 import {
-  Clock, Play, CheckCircle2, Plus, AlertCircle, Eye,
+  Clock, Play, CheckCircle2, Plus, AlertCircle, Eye, Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
+import {
+  DetailDialogBody,
+  DetailDialogContent,
+  DetailDialogFooter,
+  DetailDialogHeader,
+} from "@/components/ui/detail-dialog";
 import Pagination from "@/components/ui/pagination";
-import ConsultationDetailCard from "@/src/components/ConsultationDetailCard";
+import ConsultationDetailContent from "@/src/components/ConsultationDetailContent";
 import { PageSkeleton } from "@/src/components/skeletons/PageSkeleton";
 import { TableSkeleton } from "@/src/components/skeletons/TableSkeleton";
+import { getRowActivationProps } from "@/src/lib/rowActivation";
+import { toast } from "sonner";
 
 const CONSULTATION_LIST_COLUMNS = [
   "id",
@@ -52,6 +60,7 @@ const ConsultationList = () => {
   const [pageSize, setPageSize] = useState(10);
   const [selectedConsultation, setSelectedConsultation] = useState<any>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [continuingFromModal, setContinuingFromModal] = useState(false);
 
   const { data: consultations, isLoading, isError, error } = useQuery({
     queryKey: ["consultations"],
@@ -179,7 +188,11 @@ const ConsultationList = () => {
   const handleStartConsultation = useCallback(async (c: any) => {
     const pid = c.patientId || c.patient_id;
     if (c.status === "VitalsRecorded") {
-      await supabase.from("consultations").update({ status: "InProgress" }).eq("id", c.id);
+      const { error } = await supabase
+        .from("consultations")
+        .update({ status: "InProgress" })
+        .eq("id", c.id);
+      if (error) throw error;
       queryClient.invalidateQueries({ queryKey: ["consultations"] });
     }
     navigate(`/${hospital_slug}/consultations/workspace/${pid}`);
@@ -189,6 +202,18 @@ const ConsultationList = () => {
     setSelectedConsultation(c);
     setDialogOpen(true);
   }, []);
+
+  const handleContinueFromModal = useCallback(async () => {
+    if (!selectedConsultation || continuingFromModal) return;
+    setContinuingFromModal(true);
+    try {
+      await handleStartConsultation(selectedConsultation);
+    } catch (err) {
+      console.error("Failed to start consultation:", err);
+      toast.error(err instanceof Error ? err.message : "Unable to continue consultation");
+      setContinuingFromModal(false);
+    }
+  }, [selectedConsultation, continuingFromModal, handleStartConsultation]);
 
   const sheetRx = useMemo(() => {
     if (!Array.isArray(prescriptions) || !selectedConsultation) return [];
@@ -257,7 +282,13 @@ const ConsultationList = () => {
                   const StatusIcon = s.icon;
 
                   return (
-                    <tr key={c.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr
+                      key={c.id}
+                      {...getRowActivationProps(
+                        () => handleOpenDetails(c),
+                        "hover:bg-slate-50/80"
+                      )}
+                    >
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
                           <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
@@ -327,19 +358,110 @@ const ConsultationList = () => {
 
       {/* Detail Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Consultation Details</DialogTitle>
-          </DialogHeader>
-          {selectedConsultation && (
-            <ConsultationDetailCard
-              consultation={selectedConsultation}
-              prescriptions={sheetRx}
-              labRequests={sheetLabs}
-              radiologyRequests={sheetRad}
-            />
-          )}
-        </DialogContent>
+        <DetailDialogContent size="lg">
+          {selectedConsultation && (() => {
+            const patient = selectedConsultation._patient;
+            const s = statusConfig[selectedConsultation.status] || statusConfig.Completed;
+            const StatusIcon = s.icon;
+            const patientName =
+              `${patient?.firstName || ""} ${patient?.lastName || ""}`.trim() ||
+              "Consultation Details";
+            const doctorName =
+              selectedConsultation._doctor?.fullName ||
+              selectedConsultation._doctor?.full_name;
+            const canContinue =
+              selectedConsultation.status === "VitalsRecorded" ||
+              selectedConsultation.status === "InProgress";
+
+            return (
+              <>
+                <DetailDialogHeader
+                  leading={
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-blue-600 text-xs font-bold text-white">
+                      {patient?.firstName?.[0] || ""}
+                      {patient?.lastName?.[0] || ""}
+                    </div>
+                  }
+                  title={patientName}
+                  subtitle={
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      {patient?.patientId && (
+                        <span className="font-mono text-[11px] text-slate-500">
+                          {patient.patientId}
+                        </span>
+                      )}
+                      {selectedConsultation.createdAt && (
+                        <>
+                          <span className="hidden h-1 w-1 rounded-full bg-slate-300 sm:inline-block" />
+                          <span>
+                            {new Date(selectedConsultation.createdAt).toLocaleString()}
+                          </span>
+                        </>
+                      )}
+                      {doctorName && (
+                        <>
+                          <span className="hidden h-1 w-1 rounded-full bg-slate-300 sm:inline-block" />
+                          <span>Dr. {doctorName}</span>
+                        </>
+                      )}
+                    </div>
+                  }
+                  badge={
+                    <Badge className={`${s.bg} ${s.color} border-0 text-[10px] font-semibold`}>
+                      <StatusIcon className="h-3 w-3" />
+                      {s.label}
+                    </Badge>
+                  }
+                />
+
+                <DetailDialogBody>
+                  <ConsultationDetailContent
+                    consultation={selectedConsultation}
+                    prescriptions={sheetRx}
+                    labRequests={sheetLabs}
+                    radiologyRequests={sheetRad}
+                    includeSummary
+                  />
+                </DetailDialogBody>
+
+                <DetailDialogFooter>
+                  <Button
+                    variant="outline"
+                    className="h-10 w-full sm:w-auto"
+                    onClick={() => setDialogOpen(false)}
+                  >
+                    Close
+                  </Button>
+                  {canContinue && (
+                    <Button
+                      className="h-10 w-full bg-blue-600 hover:bg-blue-700 sm:w-auto"
+                      onClick={handleContinueFromModal}
+                      disabled={continuingFromModal}
+                    >
+                      {continuingFromModal ? (
+                        <>
+                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          Loading...
+                        </>
+                      ) : (
+                        <>
+                          {selectedConsultation.status === "VitalsRecorded" ? (
+                            <Play className="mr-2 h-4 w-4" />
+                          ) : (
+                            <Clock className="mr-2 h-4 w-4" />
+                          )}
+                          {selectedConsultation.status === "VitalsRecorded"
+                            ? "Start Consultation"
+                            : "Continue Consultation"}
+                        </>
+                      )}
+                    </Button>
+                  )}
+                </DetailDialogFooter>
+              </>
+            );
+          })()}
+        </DetailDialogContent>
       </Dialog>
     </div>
   );

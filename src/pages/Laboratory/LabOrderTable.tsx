@@ -13,10 +13,8 @@ import {
   ArrowUp,
   ArrowDown,
   Search,
-  Syringe,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -26,15 +24,20 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import Pagination from "@/components/ui/pagination";
+import { getRowActivationProps } from "@/src/lib/rowActivation";
+import { format } from "date-fns";
 import StatusBadge from "./StatusBadge";
+
 const PaymentBadge = ({ status }: { status: string }) => {
   const isPaid = status === "Paid";
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase ${
-      isPaid
-        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-        : "bg-amber-50 text-amber-700 border border-amber-200"
-    }`}>
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase ${
+        isPaid
+          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+          : "bg-amber-50 text-amber-700 border border-amber-200"
+      }`}
+    >
       <span className={`w-1.5 h-1.5 rounded-full ${isPaid ? "bg-emerald-500" : "bg-amber-500"}`} />
       {status}
     </span>
@@ -49,6 +52,7 @@ interface LabOrder {
   patientId: string;
   gender: string;
   dateOfBirth: string;
+  requestedAt: string | null;
   status: string;
   dbStatus: string;
   paymentStatus: string;
@@ -62,7 +66,6 @@ const LabOrderTable = ({
   orders,
   onSelectOrder,
   onViewResult,
-  onMarkCollected,
   page,
   pageSize,
   totalCount,
@@ -72,7 +75,6 @@ const LabOrderTable = ({
   orders: any[];
   onSelectOrder: (order: any) => void;
   onViewResult: (order: any) => void;
-  onMarkCollected: (order: any) => void;
   page: number;
   pageSize: number;
   totalCount: number;
@@ -81,7 +83,6 @@ const LabOrderTable = ({
 }) => {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
-  const [collectingIds, setCollectingIds] = useState<Set<string>>(new Set());
 
   const data = useMemo(() => {
     return Array.isArray(orders) ? orders : [];
@@ -92,37 +93,50 @@ const LabOrderTable = ({
     const q = globalFilter.toLowerCase();
     return data.filter(
       (r: any) =>
-        r.orderCode.toLowerCase().includes(q) ||
-        r.testName.toLowerCase().includes(q) ||
-        r.patientName.toLowerCase().includes(q) ||
-        r.prescribedBy.toLowerCase().includes(q) ||
-        r.status.toLowerCase().includes(q) ||
-        r.paymentStatus.toLowerCase().includes(q)
+        r.orderCode?.toLowerCase().includes(q) ||
+        r.testName?.toLowerCase().includes(q) ||
+        r.patientName?.toLowerCase().includes(q) ||
+        r.prescribedBy?.toLowerCase().includes(q) ||
+        r.status?.toLowerCase().includes(q) ||
+        r.paymentStatus?.toLowerCase().includes(q)
     );
   }, [data, globalFilter]);
 
   const columns = useMemo(
     () => [
-      columnHelper.accessor("orderCode", {
-        header: "Order Code",
+      columnHelper.accessor("patientName", {
+        header: "Patient Name",
         cell: (info) => (
-          <span className="font-mono text-[11px] font-semibold text-slate-700">
-            {info.getValue()}
+          <span className="text-sm font-medium text-slate-900">
+            {info.getValue() || "—"}
           </span>
         ),
       }),
       columnHelper.accessor("testName", {
         header: "Test Type",
         cell: (info) => (
-          <span className="text-sm font-medium text-slate-900 truncate max-w-[200px]">
+          <span className="block max-w-[220px] truncate text-sm font-medium text-slate-800">
             {info.getValue()}
           </span>
         ),
       }),
-      columnHelper.accessor("patientName", {
-        header: "Patient",
+      columnHelper.accessor("requestedAt", {
+        header: "Date / Time",
+        cell: (info) => {
+          const value = info.getValue();
+          return (
+            <span className="whitespace-nowrap text-xs tabular-nums text-slate-600">
+              {value ? format(new Date(value), "MMM dd, yyyy h:mm a") : "—"}
+            </span>
+          );
+        },
+      }),
+      columnHelper.accessor("orderCode", {
+        header: "Order Code",
         cell: (info) => (
-          <span className="text-sm text-slate-700">{info.getValue()}</span>
+          <span className="whitespace-nowrap font-mono text-[11px] font-semibold text-slate-700">
+            {info.getValue()}
+          </span>
         ),
       }),
       columnHelper.accessor("paymentStatus", {
@@ -133,55 +147,8 @@ const LabOrderTable = ({
         header: "Status",
         cell: (info) => <StatusBadge status={info.getValue()} />,
       }),
-      columnHelper.display({
-        id: "actions",
-        header: "",
-        cell: ({ row }) => {
-          if (row.original.isBatch) {
-            if (row.original.paymentStatus !== "Paid") {
-              return (
-                <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-600 border border-amber-200 whitespace-nowrap">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                  UNPAID — Awaiting Payment
-                </span>
-              );
-            }
-            return null;
-          }
-          const currentRow = row.original as any;
-          const id = currentRow.id;
-          const isUnpaid = currentRow.paymentStatus !== "Paid";
-
-          if (isUnpaid) {
-            return (
-              <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-600 border border-amber-200 whitespace-nowrap">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                UNPAID — Awaiting Payment
-              </span>
-            );
-          }
-
-          if (row.original.dbStatus !== "Requested") return null;
-          return (
-            <Button
-              size="sm"
-              variant="outline"
-              className="px-3 gap-1.5 text-[11px] font-semibold border-slate-200 text-slate-600 hover:border-[#005EB8] hover:text-[#005EB8]"
-              onClick={(e) => {
-                e.stopPropagation();
-                setCollectingIds((prev) => new Set(prev).add(id));
-                onMarkCollected(row.original.raw);
-              }}
-              disabled={collectingIds.has(id)}
-            >
-              <Syringe className="w-3 h-3" />
-              {collectingIds.has(id) ? "..." : "Mark as Collected"}
-            </Button>
-          );
-        },
-      }),
     ],
-    [collectingIds, onMarkCollected]
+    []
   );
 
   const table = useReactTable({
@@ -267,24 +234,23 @@ const LabOrderTable = ({
                 rows.map((row) => (
                   <TableRow
                     key={(row.original as any).id}
-                    onClick={() => {
-                      const clicked = row.original as any;
-                      const target = clicked.isBatch ? clicked.raw : clicked.raw;
-                      const isDone = clicked.dbStatus === "Completed" || clicked.status === "Done";
-                      console.log("[lab-click]", { id: clicked.id, dbStatus: clicked.dbStatus, status: clicked.status, isDone, isBatch: clicked.isBatch });
-                      if (isDone && !clicked.isBatch) {
-                        onViewResult(target);
-                      } else {
-                        onSelectOrder(target);
-                      }
-                    }}
-                    className="cursor-pointer hover:bg-slate-50 transition-colors"
+                    {...getRowActivationProps(
+                      () => {
+                        const clicked = row.original as any;
+                        const target = clicked.raw;
+                        const isDone =
+                          clicked.dbStatus === "Completed" || clicked.status === "Done";
+                        if (isDone && !clicked.isBatch) {
+                          onViewResult(target);
+                        } else {
+                          onSelectOrder(target);
+                        }
+                      },
+                      "hover:bg-slate-50"
+                    )}
                   >
                     {row.getVisibleCells().map((cell) => (
-                      <TableCell
-                        key={cell.id}
-                        className="px-4 py-3.5"
-                      >
+                      <TableCell key={cell.id} className="px-4 py-3.5">
                         {flexRender(
                           cell.column.columnDef.cell,
                           cell.getContext()

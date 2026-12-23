@@ -271,8 +271,8 @@ const JournalVitalsFeed = ({
             />
           </div>
         </div>
-        <div className="flex items-center justify-between mt-3">
-          <div className="flex items-center gap-4 text-[11px] text-slate-400">
+        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-slate-400">
             {pulseData.length > 1 && (
               <span className="flex items-center gap-1">
                 Pulse
@@ -296,7 +296,7 @@ const JournalVitalsFeed = ({
             size="sm"
             onClick={handleSubmit}
             disabled={!bp && !pulse && !temp && !spo2 && !observations.trim()}
-            className="h-9 gap-1.5 text-xs"
+            className="h-9 w-full gap-1.5 text-xs sm:w-auto"
           >
             <Activity className="w-3.5 h-3.5" />
             Submit Record

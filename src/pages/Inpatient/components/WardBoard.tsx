@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { getRowActivationProps } from "@/src/lib/rowActivation";
 import Pagination from "@/components/ui/pagination";
 import type { ActiveAdmission } from "../inpatientTypes";
 import StatusBadge from "./StatusBadge";
@@ -206,11 +207,12 @@ const WardBoard = ({
               return (
               <motion.tr
                 key={admission.admissionId}
-                layoutId={`patient-row-${admission.admissionId}`}
-                onClick={() => onSelectPatient(admission)}
-                className={cn(
-                  "group cursor-pointer transition-colors hover:bg-sky-50/50 border-b border-slate-50 last:border-0",
-                  admission.careStatus === "Discharged" && "opacity-60 hover:opacity-80"
+                {...getRowActivationProps(
+                  () => onSelectPatient(admission),
+                  cn(
+                    "group border-b border-slate-50 last:border-0 hover:bg-sky-50/50",
+                    admission.careStatus === "Discharged" && "opacity-60 hover:opacity-80"
+                  )
                 )}
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: admission.careStatus === "Discharged" ? 0.6 : 1, y: 0 }}

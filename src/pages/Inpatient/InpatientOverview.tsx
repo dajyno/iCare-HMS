@@ -1,7 +1,8 @@
 import { useState, useCallback, useMemo } from "react";
-import { AnimatePresence, motion } from "motion/react";
 import { Plus, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { DetailDialogContent } from "@/components/ui/detail-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useInpatientState } from "./useInpatientState";
 import { useStaff } from "../Staff/StaffContext";
@@ -105,8 +106,8 @@ const InpatientOverview = () => {
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       {/* Module Header */}
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <h1 className="text-xl font-bold text-slate-900">
             Inpatient & Ward Operations
           </h1>
@@ -114,7 +115,7 @@ const InpatientOverview = () => {
             Active ward board, admissions, and patient diagnostics
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Button
             onClick={() => setShowSettings(true)}
             variant="outline"
@@ -141,16 +142,23 @@ const InpatientOverview = () => {
         </div>
       )}
 
-      {/* View A: Active Ward Board / View C: Patient Workspace */}
-      <AnimatePresence mode="wait">
-        {selectedPatient ? (
-          <motion.div
-            key="workspace"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-          >
+      {/* Active Ward Board; the workspace opens over it so board state is preserved */}
+      <WardBoard
+        admissions={state.activeAdmissions}
+        onSelectPatient={handleSelectPatient}
+        page={page}
+        pageSize={pageSize}
+        totalCount={admissionTotalCount}
+        onPageChange={setPage}
+        onPageSizeChange={(s: number) => { setPageSize(s); setPage(1); }}
+      />
+
+      <Dialog
+        open={!!selectedPatient}
+        onOpenChange={(open) => { if (!open) handleCloseWorkspace(); }}
+      >
+        <DetailDialogContent size="workspace">
+          {selectedPatient && (
             <PatientWorkspace
               admission={selectedPatient}
               fluidBalance={selectedFluidBalance}
@@ -212,27 +220,9 @@ const InpatientOverview = () => {
               searchMedications={searchMedications}
               getBedPrice={getBedPrice}
             />
-          </motion.div>
-        ) : (
-          <motion.div
-            key="board"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-          >
-            <WardBoard
-              admissions={state.activeAdmissions}
-              onSelectPatient={handleSelectPatient}
-              page={page}
-              pageSize={pageSize}
-              totalCount={admissionTotalCount}
-              onPageChange={setPage}
-              onPageSizeChange={(s: number) => { setPageSize(s); setPage(1); }}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+        </DetailDialogContent>
+      </Dialog>
 
       {/* View B: New Admission Wizard Modal */}
       <NewAdmissionWizard

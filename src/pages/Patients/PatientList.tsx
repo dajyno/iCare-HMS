@@ -8,7 +8,7 @@ import Pagination from "@/components/ui/pagination";
 import {
   Search, Plus, Filter, MoreVertical, User, Phone, Mail,
   AlertCircle, X, Save, Edit, Archive, CalendarDays,
-  Stethoscope, FlaskConical, Pill, FileText, Activity, MapPin, Clock,
+  Stethoscope, FlaskConical, Pill, Activity, MapPin, Clock,
   Users, Building, Briefcase, Shield, ChevronDown
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { PageSkeleton } from "@/src/components/skeletons/PageSkeleton";
 import { TableSkeleton } from "@/src/components/skeletons/TableSkeleton";
+import { getRowActivationProps } from "@/src/lib/rowActivation";
 
 const PATIENT_LIST_COLUMNS = [
   "id",
@@ -393,7 +394,13 @@ const PatientList = ({ defaultCategory }: { defaultCategory?: string }) => {
             <tbody className="divide-y divide-slate-100">
               {Array.isArray(paginatedPatients) && paginatedPatients.length > 0 ? (
                 paginatedPatients.map((patient: any) => (
-                  <tr key={patient.id} className="hover:bg-slate-50/80 transition-colors group">
+                  <tr
+                    key={patient.id}
+                    {...getRowActivationProps(
+                      () => navigate(`/${hospital_slug}/patients/${patient.id}`),
+                      "hover:bg-slate-50/80 group"
+                    )}
+                  >
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-sm">
@@ -426,18 +433,24 @@ const PatientList = ({ defaultCategory }: { defaultCategory?: string }) => {
                     <td className="px-6 py-4 text-slate-500 text-xs">
                       {patient.registrationDate ? new Date(patient.registrationDate).toLocaleDateString() : "N/A"}
                     </td>
-                    <td className="px-6 py-4 text-right">
+                    <td
+                      className="px-6 py-4 text-right"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <div className="flex items-center justify-end gap-1">
-                        <Button variant="ghost" size="sm" className="h-8 text-blue-600 font-bold text-xs"
-                          onClick={(e) => { e.stopPropagation(); navigate(`/${hospital_slug}/patients/${patient.id}`); }}>
-                          <FileText className="w-3.5 h-3.5 mr-1" /> View Profile
-                        </Button>
                         <DropdownMenu>
-                          <DropdownMenuTrigger>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400 hover:text-slate-900">
-                              <MoreVertical className="w-4 h-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
+                          <DropdownMenuTrigger
+                            render={
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-9 w-9 text-slate-400 hover:text-slate-900"
+                                aria-label={`Actions for ${patient.firstName} ${patient.lastName}`}
+                              >
+                                <MoreVertical className="w-4 h-4" />
+                              </Button>
+                            }
+                          />
                           <DropdownMenuContent align="end" className="w-44 font-sans">
                             <DropdownMenuItem className="cursor-pointer" onClick={(e) => { e.stopPropagation(); openEdit(patient); }}>
                               <Edit className="w-3.5 h-3.5 mr-2 text-slate-500" /> Edit Details

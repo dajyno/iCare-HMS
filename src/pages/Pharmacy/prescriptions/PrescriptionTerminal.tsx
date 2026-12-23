@@ -21,11 +21,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  Dialog,
-  DialogContent,
-} from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
+import { DetailDialogContent } from "@/components/ui/detail-dialog";
 import Pagination from "@/components/ui/pagination";
+import { getRowActivationProps } from "@/src/lib/rowActivation";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageSkeleton } from "@/src/components/skeletons/PageSkeleton";
 import PrescriptionBadge from "./PrescriptionBadge";
@@ -39,7 +38,6 @@ interface RowData {
   id: string;
   patientCode: string;
   patientName: string;
-  patientDob: string;
   orderStatus: OrderStatus;
   raw: PharmacyPrescription;
 }
@@ -71,7 +69,6 @@ const PrescriptionTerminal = () => {
       id: p.id,
       patientCode: p.patientCode,
       patientName: p.patientName,
-      patientDob: p.patientDob,
       orderStatus: p.orderStatus,
       raw: p,
     }));
@@ -88,30 +85,19 @@ const PrescriptionTerminal = () => {
 
   const columns = useMemo(
     () => [
-      columnHelper.accessor("patientCode", {
-        header: "Patient ID",
-        cell: (info) => (
-          <span className="font-mono text-[11px] font-semibold text-slate-700 tabular-nums">
-            {info.getValue()}
-          </span>
-        ),
-      }),
       columnHelper.accessor("patientName", {
         header: "Patient Name",
         cell: (info) => (
           <span className="text-sm font-medium text-slate-900">{info.getValue()}</span>
         ),
       }),
-      columnHelper.accessor("patientDob", {
-        header: "Date of Birth",
-        cell: (info) => {
-          const dob = info.getValue();
-          return (
-            <span className="text-sm tabular-nums text-slate-600">
-              {dob ? format(new Date(dob), "MMM dd, yyyy") : "—"}
-            </span>
-          );
-        },
+      columnHelper.accessor("patientCode", {
+        header: "Folder No",
+        cell: (info) => (
+          <span className="font-mono text-[11px] font-semibold text-slate-700 tabular-nums">
+            {info.getValue()}
+          </span>
+        ),
       }),
       columnHelper.display({
         id: "date",
@@ -119,7 +105,7 @@ const PrescriptionTerminal = () => {
         cell: ({ row }) => {
           const date = (row.original as RowData).raw.prescriptionDate;
           return (
-            <span className="text-sm tabular-nums text-slate-600">
+            <span className="whitespace-nowrap text-sm tabular-nums text-slate-600">
               {date ? format(new Date(date), "MMM dd, yyyy h:mm a") : "—"}
             </span>
           );
@@ -269,8 +255,10 @@ const PrescriptionTerminal = () => {
                   return (
                     <TableRow
                       key={row.id}
-                      onClick={() => setSelectedPrescription(rowData.raw)}
-                      className="cursor-pointer hover:bg-sky-50/40 transition-colors"
+                      {...getRowActivationProps(
+                        () => setSelectedPrescription(rowData.raw),
+                        "hover:bg-sky-50/40"
+                      )}
                     >
                       {row.getVisibleCells().map((cell) => (
                         <TableCell key={cell.id} className="px-5 py-3.5">
@@ -295,14 +283,14 @@ const PrescriptionTerminal = () => {
       </div>
 
       <Dialog open={!!selectedPrescription} onOpenChange={(open) => { if (!open) handleDialogClose(); }}>
-        <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto p-0 gap-0" showCloseButton={false}>
+        <DetailDialogContent size="md">
           {selectedPrescription && (
             <PrescriptionDetail
               prescription={selectedPrescription}
               onClose={handleDialogClose}
             />
           )}
-        </DialogContent>
+        </DetailDialogContent>
       </Dialog>
 
       <NewPrescriptionDialog open={newPrescriptionOpen} onOpenChange={setNewPrescriptionOpen} initialPatientId={patientIdParam || undefined} />
