@@ -25,6 +25,15 @@ const LabModule = () => {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   useEffect(() => {
     if (viewParam === "newExam") {
@@ -117,51 +126,74 @@ const LabModule = () => {
     return result;
   };
 
-  const { data: totalGroupedCount = 0 } = useQuery({
-    queryKey: ["lab-requests-count"],
-    queryFn: async () => {
-      const { data } = await supabase
-        .from("lab_requests")
-        .select("id, batch_id, consultation_id");
-      const camel = toCamel(data ?? []);
-      const keys = new Set<string>();
-      for (const item of camel) {
-        const key = item.batchId || item.consultationId || item.id;
-        keys.add(key);
-      }
-      return keys.size;
-    },
-  });
+  const handleSearchChange = (value: string) => {
+    setSearchQuery(value);
+    setPage(1);
+  };
 
-  const { data: requests, isLoading, error } = useQuery({
-    queryKey: ["lab-requests", page, pageSize],
+  const { data: queryResult, isLoading, isFetching, error } = useQuery({
+    queryKey: ["lab-requests", page, pageSize, debouncedSearch],
     queryFn: async () => {
       const from = (page - 1) * pageSize;
       const to = from + pageSize - 1;
+      const q = debouncedSearch.toLowerCase();
 
       const { data: lightData, error: lightError } = await supabase
         .from("lab_requests")
-        .select("id, batch_id, consultation_id, created_at")
+        .select(
+          q
+            ? "id, batch_id, consultation_id, status, payment_status, created_at, patient:patients(first_name, last_name), test:lab_tests(name)"
+            : "id, batch_id, consultation_id, created_at"
+        )
         .order("created_at", { ascending: false });
 
       if (lightError) throw lightError;
 
+      const allItems = lightData ?? [];
       const orderedKeys: string[] = [];
       const seen = new Set<string>();
-      for (const item of lightData ?? []) {
+      const matchingKeySet = q ? new Set<string>() : null;
+
+      for (const item of allItems) {
         const key = item.batch_id || item.consultation_id || item.id;
         if (!seen.has(key)) {
           seen.add(key);
           orderedKeys.push(key);
         }
+        if (matchingKeySet && !matchingKeySet.has(key)) {
+          const patientName = `${item.patient?.first_name ?? ""} ${item.patient?.last_name ?? ""}`.trim().toLowerCase();
+          const testName = (item.test?.name ?? "").toLowerCase();
+          const displayStatus = mapStatus(item.status).toLowerCase();
+          const dbStatus = (item.status ?? "").toLowerCase();
+          const paymentStatus = (item.payment_status ?? "").toLowerCase();
+          const isGrouped = Boolean(item.batch_id || item.consultation_id);
+          const orderCode = isGrouped
+            ? `batch-${key.slice(-4).toLowerCase()}`
+            : `req-${String(item.id).slice(-6).toLowerCase()}`;
+
+          if (
+            patientName.includes(q) ||
+            testName.includes(q) ||
+            displayStatus.includes(q) ||
+            dbStatus.includes(q) ||
+            paymentStatus.includes(q) ||
+            orderCode.includes(q)
+          ) {
+            matchingKeySet.add(key);
+          }
+        }
       }
 
-      const pageKeys = orderedKeys.slice(from, to + 1);
-      if (pageKeys.length === 0) return [];
+      const filteredKeys = matchingKeySet
+        ? orderedKeys.filter((key) => matchingKeySet.has(key))
+        : orderedKeys;
+      const totalCount = filteredKeys.length;
+      const pageKeys = filteredKeys.slice(from, to + 1);
+      if (pageKeys.length === 0) return { items: [], totalCount };
 
       const keySet = new Set(pageKeys);
       const rawIds: string[] = [];
-      for (const item of lightData ?? []) {
+      for (const item of allItems) {
         const key = item.batch_id || item.consultation_id || item.id;
         if (keySet.has(key)) {
           rawIds.push(item.id);
@@ -175,10 +207,13 @@ const LabModule = () => {
         .order("created_at", { ascending: false });
 
       if (fullError) throw fullError;
-      return groupLabRequests(toCamel(fullData ?? []));
+      return { items: groupLabRequests(toCamel(fullData ?? [])), totalCount };
     },
     placeholderData: keepPreviousData,
   });
+
+  const requests = queryResult?.items ?? [];
+  const totalGroupedCount = queryResult?.totalCount ?? 0;
 
   const activePatient = selectedOrder && typeof selectedOrder === "object"
     ? selectedOrder.patient
@@ -310,6 +345,9 @@ const LabModule = () => {
                 totalCount={totalGroupedCount}
                 onPageChange={setPage}
                 onPageSizeChange={(s: number) => { setPageSize(s); setPage(1); }}
+                searchValue={searchQuery}
+                onSearchChange={handleSearchChange}
+                isSearching={isFetching && !isLoading}
               />
             </motion.div>
           ) : (

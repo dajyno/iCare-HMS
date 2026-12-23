@@ -8,7 +8,7 @@ import {
   SortingState,
 } from "@tanstack/react-table";
 import {
-  Search,
+  Search, Loader2,
   Package,
   ArrowUpDown,
   ArrowUp,
@@ -49,13 +49,22 @@ const columnHelper = createColumnHelper<PharmacyInventoryItem>();
 const InventoryMatrix = () => {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
+  const [debouncedFilter, setDebouncedFilter] = useState("");
   const [oosFilter, setOosFilter] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const { data: inventoryResult, isLoading, error } = usePharmacyInventory({
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedFilter(globalFilter);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [globalFilter]);
+
+  const { data: inventoryResult, isLoading, isFetching, error } = usePharmacyInventory({
     page,
     pageSize,
-    search: globalFilter,
+    search: debouncedFilter,
     outOfStockOnly: oosFilter,
   });
   const items = inventoryResult?.items || [];
@@ -81,7 +90,7 @@ const InventoryMatrix = () => {
 
   useEffect(() => {
     setPage(1);
-  }, [globalFilter, oosFilter]);
+  }, [debouncedFilter, oosFilter]);
 
   useEffect(() => {
     const maxPage = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -325,7 +334,11 @@ const InventoryMatrix = () => {
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-100 bg-slate-50/30 flex items-center justify-between gap-3">
           <div className="relative w-full sm:max-w-xs shrink-0">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+            {isFetching && !isLoading ? (
+              <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-sky-500 animate-spin" />
+            ) : (
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+            )}
             <Input
               value={globalFilter}
               onChange={(e) => setGlobalFilter(e.target.value)}
@@ -345,7 +358,7 @@ const InventoryMatrix = () => {
           </button>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto transition-opacity duration-200 ${isFetching && !isLoading ? "opacity-60" : "opacity-100"}`}>
           <Table>
             <TableHeader>
               {table.getHeaderGroups().map((hg) => (

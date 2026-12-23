@@ -418,7 +418,7 @@ const ConsultationWorkspace = () => {
       if (!pId) throw new Error("No patient selected");
       const cId = await ensureConsultation(pId);
       const inserts = items.map((rr: any) => ({
-        patient_id: pId, exam_id: rr.examId, requested_by_id: user?.id, status: "Requested",
+        patient_id: pId, exam_id: rr.examId, consultation_id: cId, requested_by_id: user?.id, status: "Requested",
       }));
       const { data, error } = await supabase.from("radiology_requests").insert(inserts).select(RADIOLOGY_REQUEST_WITH_EXAM_COLUMNS);
       if (error) throw error;
@@ -553,7 +553,7 @@ const ConsultationWorkspace = () => {
 
       if (formData.radiologyRequests?.length > 0) {
         const radInserts = formData.radiologyRequests.map((rr: any) => ({
-          patient_id: pId, exam_id: rr.examId, requested_by_id: user?.id, status: "Requested",
+          patient_id: pId, exam_id: rr.examId, consultation_id: cId, requested_by_id: user?.id, status: "Requested",
         }));
         const { data: savedRads, error } = await supabase.from("radiology_requests").insert(radInserts).select(RADIOLOGY_REQUEST_WITH_EXAM_COLUMNS);
         if (error) throw error;

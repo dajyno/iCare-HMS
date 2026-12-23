@@ -138,11 +138,13 @@ function buildReport(
   invoiceTotals: Map<string, number>,
   paidInvoiceIds: Set<unknown>
 ): ReferralReportData {
-  const detailMap = new Map<string, ReferralDetailItem[]>();
+  // Group case-insensitively so "Dr. Smith" and "dr. smith" combine into one row.
+  const detailMap = new Map<string, { label: string; labelCounts: Map<string, number>; items: ReferralDetailItem[] }>();
 
   for (const req of reqs) {
     const name = req.referred_by?.trim();
     if (!name) continue;
+    const key = name.toLowerCase();
     const item: ReferralDetailItem = {
       id: req.id,
       source: req.source,
@@ -156,21 +158,29 @@ function buildReport(
         ? invoiceTotals.get(req.invoice_id) ?? 0
         : 0,
     };
-    const list = detailMap.get(name) ?? [];
-    list.push(item);
-    detailMap.set(name, list);
+    let entry = detailMap.get(key);
+    if (!entry) {
+      entry = { label: name, labelCounts: new Map(), items: [] };
+      detailMap.set(key, entry);
+    }
+    const nextCount = (entry.labelCounts.get(name) ?? 0) + 1;
+    entry.labelCounts.set(name, nextCount);
+    if (nextCount > (entry.labelCounts.get(entry.label) ?? 0)) {
+      entry.label = name;
+    }
+    entry.items.push(item);
   }
 
   const detail: Record<string, ReferralDetailItem[]> = {};
   const rows: ReferralRow[] = [];
 
-  for (const [name, list] of detailMap.entries()) {
-    const sorted = list.sort(
+  for (const entry of detailMap.values()) {
+    const sorted = entry.items.sort(
       (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
     );
-    detail[name] = sorted;
+    detail[entry.label] = sorted;
     const revenue = sorted.reduce((s, it) => s + it.revenue, 0);
-    rows.push({ referredBy: name, requestCount: sorted.length, revenue });
+    rows.push({ referredBy: entry.label, requestCount: sorted.length, revenue });
   }
 
   rows.sort((a, b) => b.revenue - a.revenue);

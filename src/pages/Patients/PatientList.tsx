@@ -1,12 +1,12 @@
 import { useState, useMemo, useEffect } from "react";
 import type * as React from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { supabase, toCamel } from "@/src/lib/supabase";
 import { logAudit } from "@/src/lib/auditLogger";
 import Pagination from "@/components/ui/pagination";
 import {
-  Search, Plus, Filter, MoreVertical, User, Phone, Mail,
+  Search, Loader2, Plus, Filter, MoreVertical, User, Phone, Mail,
   AlertCircle, X, Save, Edit, Archive, CalendarDays,
   Stethoscope, FlaskConical, Pill, Activity, MapPin, Clock,
   Users, Building, Briefcase, Shield, ChevronDown
@@ -74,6 +74,14 @@ const PatientList = ({ defaultCategory }: { defaultCategory?: string }) => {
   const { hospital_slug } = useParams();
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
   const [showNewModal, setShowNewModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showApptModal, setShowApptModal] = useState(false);
@@ -102,12 +110,12 @@ const PatientList = ({ defaultCategory }: { defaultCategory?: string }) => {
     });
   }, []);
 
-  const { data: patientsResult, isLoading, isError, error } = useQuery({
-    queryKey: ["patients", page, pageSize, categoryFilter, statusFilter, searchTerm],
+  const { data: patientsResult, isLoading, isFetching, isError, error } = useQuery({
+    queryKey: ["patients", page, pageSize, categoryFilter, statusFilter, debouncedSearch],
     queryFn: async () => {
       const from = (page - 1) * pageSize;
       const to = from + pageSize - 1;
-      const search = sanitizeSearchTerm(searchTerm);
+      const search = sanitizeSearchTerm(debouncedSearch);
 
       let query = supabase
         .from("patients")
@@ -120,7 +128,10 @@ const PatientList = ({ defaultCategory }: { defaultCategory?: string }) => {
         query = query.eq("status", statusFilter);
       }
       if (search) {
-        query = query.or(`patient_id.ilike.%${search}%,first_name.ilike.%${search}%,last_name.ilike.%${search}%,phone.ilike.%${search}%`);
+        const tokens = search.split(" ").filter(Boolean);
+        for (const token of tokens) {
+          query = query.or(`patient_id.ilike.%${token}%,first_name.ilike.%${token}%,last_name.ilike.%${token}%,phone.ilike.%${token}%`);
+        }
       }
 
       const result = await query
@@ -129,6 +140,7 @@ const PatientList = ({ defaultCategory }: { defaultCategory?: string }) => {
       if (result.error) throw result.error;
       return { patients: toCamel(result.data || []), total: result.count || 0 };
     },
+    placeholderData: keepPreviousData,
   });
 
   const patients = patientsResult?.patients || [];
@@ -307,7 +319,7 @@ const PatientList = ({ defaultCategory }: { defaultCategory?: string }) => {
 
   useEffect(() => {
     setPage(1);
-  }, [categoryFilter, statusFilter, searchTerm]);
+  }, [categoryFilter, statusFilter, debouncedSearch]);
 
   if (isLoading) {
     return (
@@ -369,17 +381,21 @@ const PatientList = ({ defaultCategory }: { defaultCategory?: string }) => {
       <div className="bg-white rounded-xl border shadow-sm overflow-hidden">
         <div className="p-4 border-b bg-slate-50/50 flex flex-col sm:flex-row gap-4">
           <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            {isFetching && !isLoading ? (
+              <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-sky-500 animate-spin" />
+            ) : (
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            )}
             <Input
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search by ID, name, or phone..."
-              className="pl-9 bg-white max-w-md h-9"
+              className="pl-9 bg-white max-w-md h-9 transition-colors"
             />
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto transition-opacity duration-200 ${isFetching && !isLoading ? "opacity-60" : "opacity-100"}`}>
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-slate-500 font-medium border-b border-slate-100">
               <tr>

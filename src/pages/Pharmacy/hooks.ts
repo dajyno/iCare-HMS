@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { supabase, toCamel } from "@/src/lib/supabase";
 import { useBranch, ALL_BRANCHES, useBranchWriteGuard } from "@/src/context/BranchContext";
 import {
@@ -133,6 +133,7 @@ export function usePrescriptionQueue({
 } = {}) {
   return useQuery({
     queryKey: ["pharmacy-prescriptions", page, pageSize, search],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const from = (page - 1) * pageSize;
       const to = from + pageSize - 1;
@@ -140,11 +141,12 @@ export function usePrescriptionQueue({
 
       let patientIds: string[] | undefined;
       if (searchTerm) {
-        const { data: patientMatches, error: patientError } = await supabase
-          .from("patients")
-          .select("id")
-          .or(`first_name.ilike.%${searchTerm}%,last_name.ilike.%${searchTerm}%,patient_id.ilike.%${searchTerm}%`)
-          .limit(200);
+        const tokens = searchTerm.split(" ").filter(Boolean);
+        let patientQuery = supabase.from("patients").select("id");
+        for (const token of tokens) {
+          patientQuery = patientQuery.or(`first_name.ilike.%${token}%,last_name.ilike.%${token}%,patient_id.ilike.%${token}%`);
+        }
+        const { data: patientMatches, error: patientError } = await patientQuery.limit(200);
         if (patientError) throw patientError;
         patientIds = (patientMatches || []).map((patient: any) => patient.id).filter(Boolean);
         if (patientIds.length === 0) return { prescriptions: [], total: 0 };
@@ -249,6 +251,7 @@ export function usePharmacyInventory({
   const { branchStockReady, isAll, scopedBranchId } = useBranchStockContext();
   return useQuery({
     queryKey: ["pharmacy-inventory", page, pageSize, search, outOfStockOnly, scopedBranchId ?? "all"],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const from = (page - 1) * pageSize;
       const searchTerm = search.trim().replace(/[,()]/g, " ").replace(/\s+/g, " ");

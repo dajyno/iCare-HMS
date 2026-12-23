@@ -4,7 +4,6 @@ import {
   useReactTable,
   getCoreRowModel,
   getSortedRowModel,
-  getFilteredRowModel,
   createColumnHelper,
   flexRender,
   type SortingState,
@@ -12,6 +11,7 @@ import {
 import {
   Bed,
   Search,
+  Loader2,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
@@ -33,6 +33,9 @@ const WardBoard = ({
   totalCount,
   onPageChange,
   onPageSizeChange,
+  searchValue,
+  onSearchChange,
+  isSearching = false,
 }: {
   admissions: ActiveAdmission[];
   onSelectPatient: (admission: ActiveAdmission) => void;
@@ -41,9 +44,11 @@ const WardBoard = ({
   totalCount: number;
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: number) => void;
+  searchValue: string;
+  onSearchChange: (value: string) => void;
+  isSearching?: boolean;
 }) => {
   const [sorting, setSorting] = useState<SortingState>([]);
-  const [globalFilter, setGlobalFilter] = useState("");
 
   const data = useMemo(
     () =>
@@ -146,43 +151,31 @@ const WardBoard = ({
   const table = useReactTable({
     data,
     columns,
-    state: { sorting, globalFilter },
+    state: { sorting },
     onSortingChange: setSorting,
-    onGlobalFilterChange: setGlobalFilter,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
   });
-
-  if (admissions.length === 0) {
-    return (
-      <div className="text-center py-24 bg-white rounded-xl border border-dashed border-slate-300">
-        <Bed className="w-16 h-16 text-slate-200 mx-auto mb-4" />
-        <h3 className="text-lg font-semibold text-slate-900">
-          No Admissions
-        </h3>
-        <p className="text-sm text-slate-500 mt-1">
-          Click "+ New Admission" to admit a patient
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
       <div className="p-4 border-b border-slate-100">
         <div className="relative max-w-xs">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+          {isSearching ? (
+            <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-sky-500 animate-spin" />
+          ) : (
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+          )}
           <Input
-            value={globalFilter}
-            onChange={(e) => setGlobalFilter(e.target.value)}
+            value={searchValue}
+            onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search by name, ward, or folder..."
-            className="pl-9 h-9 text-sm"
+            className="pl-9 h-9 text-sm transition-colors"
           />
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className={`overflow-x-auto transition-opacity duration-200 ${isSearching ? "opacity-60" : "opacity-100"}`}>
         <table className="w-full">
           <thead>
             {table.getHeaderGroups().map((hg) => (
@@ -202,28 +195,31 @@ const WardBoard = ({
             ))}
           </thead>
           <tbody>
-            {table.getRowModel().rows.map((row, index) => {
+            {table.getRowModel().rows.length === 0 ? (
+              <tr>
+                <td colSpan={columns.length} className="h-40 text-center text-sm text-slate-400">
+                  {searchValue.trim() ? "No matching admissions found" : 'No admissions yet. Click "+ New Admission" to admit a patient.'}
+                </td>
+              </tr>
+            ) : table.getRowModel().rows.map((row) => {
               const admission = row.original as ActiveAdmission & { wardBed: string };
               return (
-              <motion.tr
+              <tr
                 key={admission.admissionId}
                 {...getRowActivationProps(
                   () => onSelectPatient(admission),
                   cn(
-                    "group border-b border-slate-50 last:border-0 hover:bg-sky-50/50",
+                    "group border-b border-slate-50 last:border-0 hover:bg-sky-50/50 transition-colors",
                     admission.careStatus === "Discharged" && "opacity-60 hover:opacity-80"
                   )
                 )}
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: admission.careStatus === "Discharged" ? 0.6 : 1, y: 0 }}
-                transition={{ delay: index * 0.03, duration: 0.2 }}
               >
                 {row.getVisibleCells().map((cell) => (
                   <td key={cell.id} className="px-4 py-3">
                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
                   </td>
                 ))}
-              </motion.tr>
+              </tr>
               );
             })}
           </tbody>

@@ -22,6 +22,7 @@ import { testCategories } from "./testCategories";
 import ToggleTile from "./ToggleTile";
 import { generateInvoiceNumber } from "@/src/lib/invoiceNumber";
 import { toast } from "sonner";
+import ReferredByInput from "@/src/components/ReferredByInput";
 
 const hardcodedTestNames = new Set(testCategories.flatMap((c) => c.tests));
 
@@ -447,10 +448,10 @@ const LabTestGrid = ({ onBack, initialPatientId }: { onBack: () => void; initial
               <Label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
                 Referred By
               </Label>
-              <Input
+              <ReferredByInput
                 value={referredBy}
-                onChange={(e) => setReferredBy(e.target.value)}
-                placeholder="Optional — e.g. Dr. Smith or external clinic"
+                onChange={setReferredBy}
+                placeholder="Optional — search or add referrer (e.g. Dr. Smith)"
                 className="h-9 text-sm"
               />
               <div className="h-[18px]" />

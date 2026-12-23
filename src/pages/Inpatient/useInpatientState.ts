@@ -65,7 +65,22 @@ export function useInpatientState() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [admissionTotalCount, setAdmissionTotalCount] = useState(0);
+  const [searchQuery, setSearchQueryState] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const hasLoadedOnceRef = useRef(false);
   const realtimeRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const setSearchQuery = useCallback((value: string) => {
+    setSearchQueryState(value);
+    setPage(1);
+  }, []);
 
   useEffect(() => {
     try {
@@ -119,27 +134,76 @@ export function useInpatientState() {
       }
     }
 
-    async function fetchAdmissions(fetchPage?: number, fetchPageSize?: number): Promise<{ data: any[] | null; count: number } | null> {
+    async function fetchAdmissions(fetchPage?: number, fetchPageSize?: number, search?: string): Promise<{ data: any[] | null; count: number } | null> {
       try {
         const from = fetchPage && fetchPageSize ? (fetchPage - 1) * fetchPageSize : 0;
         const to = fetchPageSize ? from + fetchPageSize - 1 : 0;
         const hasPagination = !!fetchPageSize;
+        const safeSearch = (search || "").replace(/[,()]/g, " ").replace(/\s+/g, " ").trim();
 
-        const countPromise = (supabase as any)
-          .from("admissions")
-          .select("id", { count: "exact", head: true })
-          .in("status", ["Admitted", "Discharged"]);
+        let matchedPatientIds: string[] = [];
+        let matchedWardIds: string[] = [];
+        let matchedBedIds: string[] = [];
+        let hasSearchFilter = false;
+
+        if (safeSearch) {
+          hasSearchFilter = true;
+          const patientTokens = safeSearch.split(" ").filter(Boolean);
+          let patientQuery = (supabase as any)
+            .from("patients")
+            .select("id");
+          for (const token of patientTokens) {
+            patientQuery = patientQuery.or(`first_name.ilike.%${token}%,last_name.ilike.%${token}%,patient_id.ilike.%${token}%`);
+          }
+          const [patientRes, wardRes, bedRes] = await Promise.all([
+            patientQuery.limit(200),
+            (supabase as any)
+              .from("wards")
+              .select("id")
+              .ilike("name", `%${safeSearch}%`)
+              .limit(100),
+            (supabase as any)
+              .from("beds")
+              .select("id")
+              .ilike("bed_number", `%${safeSearch}%`)
+              .limit(200),
+          ]);
+          if (cancelled) return null;
+          matchedPatientIds = (patientRes.data || []).map((r: any) => r.id).filter(Boolean);
+          matchedWardIds = (wardRes.data || []).map((r: any) => r.id).filter(Boolean);
+          matchedBedIds = (bedRes.data || []).map((r: any) => r.id).filter(Boolean);
+          if (matchedPatientIds.length === 0 && matchedWardIds.length === 0 && matchedBedIds.length === 0) {
+            return { data: [], count: 0 };
+          }
+        }
+
+        const applySearchOr = (q: any) => {
+          if (!hasSearchFilter) return q;
+          const clauses: string[] = [];
+          if (matchedPatientIds.length > 0) clauses.push(`patient_id.in.(${matchedPatientIds.join(",")})`);
+          if (matchedWardIds.length > 0) clauses.push(`ward_id.in.(${matchedWardIds.join(",")})`);
+          if (matchedBedIds.length > 0) clauses.push(`bed_id.in.(${matchedBedIds.join(",")})`);
+          return q.or(clauses.join(","));
+        };
+
+        const countPromise = applySearchOr(
+          (supabase as any)
+            .from("admissions")
+            .select("id", { count: "exact", head: true })
+            .in("status", ["Admitted", "Discharged"])
+        );
 
         const BASE_SELECT = "*, patient:patients(patient_id, id, first_name, last_name, date_of_birth, allergies), ward:wards(name), bed:beds(bed_number), discharge:discharges!left(discharge_date)";
         const DOCTOR_SELECT = "*, admitting_doctor:admitting_doctor_id(full_name)," + BASE_SELECT.slice(1);
 
         function queryAdmissions(selectCols: string) {
-          const q = (supabase as any)
-            .from("admissions")
-            .select(selectCols)
-            .in("status", ["Admitted", "Discharged"])
-            .order("admission_date", { ascending: false });
-          if (hasPagination) q.range(from, to);
+          let q = applySearchOr(
+            (supabase as any)
+              .from("admissions")
+              .select(selectCols)
+              .in("status", ["Admitted", "Discharged"])
+          ).order("admission_date", { ascending: false });
+          if (hasPagination) q = q.range(from, to);
           return q;
         }
 
@@ -355,18 +419,19 @@ export function useInpatientState() {
     }
 
     async function fetchInitialData() {
-      setLoading(true);
-      setLoadingWards(true);
+      const isInitialLoad = !hasLoadedOnceRef.current;
+      if (isInitialLoad) {
+        setLoading(true);
+        setLoadingWards(true);
+      }
       setLoadingAdmissions(true);
       setDiagnostic(null);
       try {
-        setLoadingWards(true);
-        setLoadingAdmissions(true);
         let [wardConfig, admissionResult] = await Promise.all([
           fetchWards(),
-          fetchAdmissions(page, pageSize),
+          fetchAdmissions(page, pageSize, debouncedSearch),
         ]);
-        setLoadingWards(false);
+        if (isInitialLoad) setLoadingWards(false);
         setLoadingAdmissions(false);
         if (cancelled) return;
         wardConfig = await migrateLegacyWards(wardConfig);
@@ -386,7 +451,7 @@ export function useInpatientState() {
             activeAdmissions: persisted.activeAdmissions,
           });
           return;
-        } else if (activeAdmissions.length === 0 && !persisted.activeAdmissions.length) {
+        } else if (activeAdmissions.length === 0 && !debouncedSearch && !persisted.activeAdmissions.length) {
           setDiagnostic(
             "No admitted patients found in the database. " +
             "Use \"+ New Admission\" to admit a patient, or check the admissions table in your Supabase dashboard."
@@ -419,9 +484,11 @@ export function useInpatientState() {
           setState(loadPersistedState());
         }
       } finally {
-        if (!cancelled) setLoading(false);
-        // Set up Realtime subscription after initial load completes
-        if (!cancelled) setupRealtimeSubscription();
+        if (!cancelled) {
+          hasLoadedOnceRef.current = true;
+          setLoading(false);
+          setupRealtimeSubscription();
+        }
       }
     }
 
@@ -436,8 +503,8 @@ export function useInpatientState() {
               if (cancelled) return;
               console.log("[realtime] admissions change:", payload.eventType);
 
-              // Re-fetch admissions in background (current page)
-              const result = await fetchAdmissions(page, pageSize);
+              // Re-fetch admissions in background (current page & search)
+              const result = await fetchAdmissions(page, pageSize, debouncedSearch);
               if (cancelled || result === null) return;
               if (result) setAdmissionTotalCount(result.count);
 
@@ -468,7 +535,7 @@ export function useInpatientState() {
         realtimeRef.current = null;
       }
     };
-  }, [page, pageSize]);
+  }, [page, pageSize, debouncedSearch]);
 
   const loadAdmissionClinicalData = useCallback(async (admissionId: string) => {
     const s = supabase as any;
@@ -1281,10 +1348,13 @@ export function useInpatientState() {
     state: { ...state, activeAdmissions: liveAdmissions },
     wards,
     loading,
+    loadingAdmissions,
     diagnostic,
     page,
     pageSize,
     admissionTotalCount,
+    searchQuery,
+    setSearchQuery,
     setPage,
     setPageSize,
     loadAdmissionClinicalData,

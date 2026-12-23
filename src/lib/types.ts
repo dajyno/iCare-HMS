@@ -349,6 +349,8 @@ export interface RadiologyRequest {
   exam_id: string;
   examId?: string;
   batch_id?: string | null;
+  consultation_id?: string | null;
+  consultationId?: string | null;
   folder_no?: string | null;
   status: "Requested" | "InProgress" | "Completed" | "Cancelled";
   requested_by_id?: string | null;

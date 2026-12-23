@@ -13,6 +13,7 @@ import {
 import {
   Plus,
   Search,
+  Loader2,
   UserPlus,
   Upload,
   ArrowUpDown,
@@ -49,11 +50,23 @@ export default function StaffList() {
   const assertBranchWritable = useBranchWriteGuard();
   const navigate = useNavigate();
   const { hospital_slug } = useParams();
-  const { records, loading, page, pageSize, totalCount, setPage, setPageSize, updateRecord, refreshRecords } = useStaff();
+  const {
+    records,
+    loading,
+    page,
+    pageSize,
+    totalCount,
+    searchTerm,
+    roleFilter: activeFilter,
+    setPage,
+    setPageSize,
+    setSearchTerm,
+    setRoleFilter: setActiveFilter,
+    updateRecord,
+    refreshRecords,
+  } = useStaff();
   const queryClient = useQueryClient();
   const checkSeatLimit = useCheckSeatLimit();
-  const [searchTerm, setSearchTerm] = useState("");
-  const [activeFilter, setActiveFilter] = useState<string>("All Staff");
   const [showAddModal, setShowAddModal] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -62,34 +75,7 @@ export default function StaffList() {
 
   const STAFF_FILTERS = ["All Staff", "Medical Doctors", "Nursing", "Administration", "Others"] as const;
 
-  const filteredData = useMemo(() => {
-    let list = records;
-
-    if (activeFilter === "Administration") {
-      list = list.filter((r) => r.department === "Administrative");
-    } else if (activeFilter === "Others") {
-      list = list.filter(
-        (r) =>
-          r.position !== "Medical Doctors" &&
-          r.position !== "Nursing" &&
-          r.department !== "Administrative"
-      );
-    } else if (activeFilter !== "All Staff") {
-      list = list.filter((r) => r.position === activeFilter);
-    }
-
-    if (searchTerm.trim()) {
-      const q = searchTerm.toLowerCase();
-      list = list.filter(
-        (r) =>
-          r.name.toLowerCase().includes(q) ||
-          r.staff_id.toLowerCase().includes(q) ||
-          r.department.toLowerCase().includes(q)
-      );
-    }
-
-    return list;
-  }, [records, activeFilter, searchTerm]);
+  const filteredData = records;
 
   const DEFAULT_PASSWORD = "password";
 
@@ -438,12 +424,16 @@ export default function StaffList() {
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
           <div className="p-4 pb-3 border-b border-slate-100">
             <div className="relative w-full sm:max-w-xs">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              {loading && records.length > 0 ? (
+                <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-sky-500 animate-spin" />
+              ) : (
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              )}
               <Input
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Search by name, ID, or department..."
-                className="pl-9 h-9 text-sm"
+                className="pl-9 h-9 text-sm transition-colors"
               />
             </div>
           </div>
@@ -523,7 +513,7 @@ export default function StaffList() {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className={`overflow-x-auto transition-opacity duration-200 ${loading && records.length > 0 ? "opacity-60" : "opacity-100"}`}>
               <table className="w-full">
                 <thead>
                   {table.getHeaderGroups().map((hg) => (
