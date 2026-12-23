@@ -26,7 +26,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useStaff } from "./StaffContext";
 import { useBranchWriteGuard } from "@/src/context/BranchContext";
-import { POSITION_FILTERS, getStaffRole } from "./data";
+import { getStaffRole } from "./data";
 import { saveCustomAccount } from "@/src/lib/accountsStore";
 import AddStaffModal from "./AddStaffDrawer";
 import StaffUploadModal from "./StaffUploadModal";
@@ -60,11 +60,20 @@ export default function StaffList() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkUpdating, setBulkUpdating] = useState(false);
 
+  const STAFF_FILTERS = ["All Staff", "Medical Doctors", "Nursing", "Administration", "Others"] as const;
+
   const filteredData = useMemo(() => {
     let list = records;
 
-    if (activeFilter === "Others") {
-      list = list.filter((r) => !POSITION_FILTERS.includes(r.position));
+    if (activeFilter === "Administration") {
+      list = list.filter((r) => r.department === "Administrative");
+    } else if (activeFilter === "Others") {
+      list = list.filter(
+        (r) =>
+          r.position !== "Medical Doctors" &&
+          r.position !== "Nursing" &&
+          r.department !== "Administrative"
+      );
     } else if (activeFilter !== "All Staff") {
       list = list.filter((r) => r.position === activeFilter);
     }
@@ -344,19 +353,6 @@ export default function StaffList() {
           </Badge>
         ),
       }),
-      columnHelper.display({
-        id: "role",
-        header: () => (
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            System Role
-          </span>
-        ),
-        cell: (info) => (
-          <span className="text-sm text-slate-700">
-            {getStaffRole(info.row.original)}
-          </span>
-        ),
-      }),
       columnHelper.accessor("canLogin", {
         header: () => (
           <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -454,18 +450,18 @@ export default function StaffList() {
 
           {/* Horizontal Filter Pills */}
           <div className="px-4 py-2.5 flex items-center gap-1.5 overflow-x-auto border-b border-slate-100">
-            {["All Staff", ...POSITION_FILTERS, "Others"].map((pos) => (
+            {STAFF_FILTERS.map((filter) => (
               <button
-                key={pos}
-                onClick={() => setActiveFilter(pos)}
+                key={filter}
+                onClick={() => setActiveFilter(filter)}
                 className={cn(
                   "px-3 py-1.5 rounded-full text-xs font-medium transition-all whitespace-nowrap",
-                  activeFilter === pos
+                  activeFilter === filter
                     ? "bg-sky-100 text-sky-700 shadow-sm"
                     : "text-slate-500 hover:bg-slate-100 hover:text-slate-700"
                 )}
               >
-                {pos}
+                {filter}
               </button>
             ))}
           </div>

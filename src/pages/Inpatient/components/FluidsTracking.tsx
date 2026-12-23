@@ -45,7 +45,8 @@ const FluidCard = ({
     </div>
     <button
       onClick={onRemove}
-      className="p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-md transition-all opacity-0 group-hover:opacity-100"
+      aria-label={`Remove ${entry.source}`}
+      className="p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-md transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
     >
       <Trash2 className="w-3.5 h-3.5" />
     </button>
@@ -76,8 +77,8 @@ const AddFluidForm = ({
 
   return (
     <div className="space-y-2">
-      <div className="flex gap-2">
-        <div className="flex-1">
+      <div className="flex flex-wrap gap-2">
+        <div className="min-w-[140px] flex-1">
           <Input
             value={source}
             onChange={(e) => setSource(e.target.value)}
@@ -104,7 +105,7 @@ const AddFluidForm = ({
           size="sm"
           onClick={handleSubmit}
           disabled={!source.trim() || !volume}
-          className="h-9 shrink-0 gap-1.5"
+          className="h-9 flex-1 shrink-0 gap-1.5 sm:flex-none"
         >
           <Save className="w-3.5 h-3.5" />
           Save
@@ -137,7 +138,7 @@ const FluidsTracking = ({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2">
         <div className="space-y-3">
           <div className="flex items-center gap-2">
             <div className="w-2.5 h-2.5 rounded-full bg-sky-500" />
@@ -231,7 +232,7 @@ const FluidsTracking = ({
 
       <div
         className={cn(
-          "rounded-xl border-2 p-6 text-center transition-colors",
+          "rounded-xl border-2 p-4 text-center transition-colors sm:p-6",
           fluidBalance > 0
             ? "bg-emerald-50 border-emerald-300"
             : fluidBalance < 0
@@ -244,7 +245,7 @@ const FluidsTracking = ({
         </p>
         <p
           className={cn(
-            "text-4xl font-bold font-mono",
+            "text-3xl font-bold font-mono sm:text-4xl",
             fluidBalance > 0
               ? "text-emerald-700"
               : fluidBalance < 0

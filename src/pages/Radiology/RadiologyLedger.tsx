@@ -28,6 +28,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import Pagination from "@/components/ui/pagination";
+import { getRowActivationProps } from "@/src/lib/rowActivation";
+import { format } from "date-fns";
 
 const PaymentBadge = ({ status }: { status: string }) => {
   const isPaid = status === "Paid";
@@ -72,6 +74,7 @@ const computeBatchStatus = (requests: any[]): string => {
 interface BatchRow {
   batchId: string;
   dateTime: string;
+  timestamp: number;
   folderNo: string;
   patientName: string;
   testTypes: string;
@@ -107,17 +110,13 @@ const RadiologyLedger = ({
     return Object.entries(groups).map(([batchId, batchReqs]) => {
       const first = batchReqs[0];
       const allPaid = batchReqs.every((r: any) => r.paymentStatus === "Paid");
+      const timestamp = first.createdAt ? new Date(first.createdAt).getTime() : 0;
       return {
         batchId,
         dateTime: first.createdAt
-          ? new Date(first.createdAt).toLocaleString("en-GB", {
-              day: "2-digit",
-              month: "short",
-              year: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-            })
+          ? format(new Date(first.createdAt), "MMM dd, yyyy h:mm a")
           : "—",
+        timestamp,
         folderNo: first.folderNo ?? first.patient?.patientId ?? "—",
         patientName: `${first.patient?.firstName ?? ""} ${first.patient?.lastName ?? ""}`.trim() || "—",
         testTypes: batchReqs.map((r: any) => r.exam?.name ?? "—").join(", "),
@@ -125,7 +124,7 @@ const RadiologyLedger = ({
         paymentStatus: allPaid ? "Paid" : "Unpaid",
         requests: batchReqs,
       };
-    }).sort((a, b) => new Date(b.dateTime).getTime() - new Date(a.dateTime).getTime());
+    }).sort((a, b) => b.timestamp - a.timestamp);
   }, [requests]);
 
   const filteredData = useMemo(() => {
@@ -143,18 +142,6 @@ const RadiologyLedger = ({
 
   const columns = useMemo(
     () => [
-      columnHelper.accessor("dateTime", {
-        header: "Date / Time",
-        cell: (info) => (
-          <span className="text-xs font-mono text-slate-600">{info.getValue()}</span>
-        ),
-      }),
-      columnHelper.accessor("folderNo", {
-        header: "Folder No",
-        cell: (info) => (
-          <span className="text-xs font-mono font-semibold text-slate-700">{info.getValue()}</span>
-        ),
-      }),
       columnHelper.accessor("patientName", {
         header: "Patient Name",
         cell: (info) => (
@@ -165,6 +152,14 @@ const RadiologyLedger = ({
         header: "Test Type",
         cell: (info) => (
           <span className="text-sm text-slate-700">{info.getValue()}</span>
+        ),
+      }),
+      columnHelper.accessor("timestamp", {
+        header: "Date / Time",
+        cell: (info) => (
+          <span className="whitespace-nowrap text-xs tabular-nums text-slate-600">
+            {info.row.original.dateTime}
+          </span>
         ),
       }),
       columnHelper.accessor("status", {
@@ -278,8 +273,10 @@ const RadiologyLedger = ({
                 rows.map((row) => (
                   <TableRow
                     key={((row.original as any).batchId || row.id) as string}
-                    onClick={() => onSelectBatch((row.original as any).requests as any[])}
-                    className="cursor-pointer hover:bg-slate-50 transition-colors"
+                    {...getRowActivationProps(
+                      () => onSelectBatch((row.original as any).requests as any[]),
+                      "hover:bg-slate-50"
+                    )}
                   >
                     {row.getVisibleCells().map((cell) => (
                       <TableCell key={cell.id} className="px-4 py-3.5">

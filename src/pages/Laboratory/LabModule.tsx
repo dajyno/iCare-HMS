@@ -72,6 +72,13 @@ const LabModule = () => {
         const anyAvail = batch.some((b: any) => b.status === "Requested");
         const allPaid = batch.every((b: any) => b.paymentStatus === "Paid");
         const testNames = batch.map((b: any) => b.test?.name ?? "").filter(Boolean);
+        const requestedAt = batch.reduce((earliest: string | null, b: any) => {
+          if (!b.createdAt) return earliest;
+          if (!earliest) return b.createdAt;
+          return new Date(b.createdAt).getTime() < new Date(earliest).getTime()
+            ? b.createdAt
+            : earliest;
+        }, null);
         result.push({
           id: key,
           orderCode: `BATCH-${key.slice(-4).toUpperCase()}`,
@@ -81,6 +88,7 @@ const LabModule = () => {
           gender: o.patient?.gender ?? "",
           dateOfBirth: o.patient?.dateOfBirth ?? "",
           prescribedBy: o.consultation?.doctor?.fullName ?? "—",
+          requestedAt,
           status: anyAvail ? "To Do" : mapStatus(batch[0]?.status),
           dbStatus: anyAvail ? "Requested" : batch[0]?.status,
           paymentStatus: allPaid ? "Paid" : "Unpaid",
@@ -97,6 +105,7 @@ const LabModule = () => {
           gender: o.patient?.gender ?? "",
           dateOfBirth: o.patient?.dateOfBirth ?? "",
           prescribedBy: o.consultation?.doctor?.fullName ?? "—",
+          requestedAt: o.createdAt ?? null,
           status: mapStatus(o.status),
           dbStatus: o.status,
           paymentStatus: o.paymentStatus ?? "Unpaid",
@@ -170,24 +179,6 @@ const LabModule = () => {
     },
     placeholderData: keepPreviousData,
   });
-
-  const markCollectedMutation = useMutation({
-    mutationFn: async (orderId: string) => {
-      const { error } = await supabase
-        .from("lab_requests")
-        .update({ status: "SampleCollected" })
-        .eq("id", orderId);
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["lab-requests"] });
-      queryClient.invalidateQueries({ queryKey: ["lab-requests-count"] });
-    },
-  });
-
-  const handleMarkCollected = (order: any) => {
-    markCollectedMutation.mutate(order.id);
-  };
 
   const activePatient = selectedOrder && typeof selectedOrder === "object"
     ? selectedOrder.patient
@@ -314,7 +305,6 @@ const LabModule = () => {
                 orders={Array.isArray(requests) ? requests : []}
                 onSelectOrder={handleSelectOrder}
                 onViewResult={handleViewResult}
-                onMarkCollected={handleMarkCollected}
                 page={page}
                 pageSize={pageSize}
                 totalCount={totalGroupedCount}

@@ -25,6 +25,7 @@ import {
   Calculator,
   MessageSquare,
   Lock,
+  User,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -34,6 +35,13 @@ import NotificationBell from "@/src/components/NotificationBell";
 import BottomNav from "@/src/components/BottomNav";
 
 import { useBranch, ALL_BRANCHES } from "@/src/context/BranchContext";
+import {
+  getUserInitials,
+  getUserPictureKey,
+  getCachedProfilePicture,
+  subscribeToProfilePictureChanges,
+  writeCachedProfilePicture,
+} from "@/src/lib/profilePicture";
 
 const navEntrance = {
   hidden: { opacity: 0, y: 8 },
@@ -118,9 +126,12 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const searchRef = useRef<HTMLDivElement>(null);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [profilePic, setProfilePic] = useState(
-    localStorage.getItem("staff_profile_picture") || ""
-  );
+  const userPictureKey = getUserPictureKey(user);
+  const [profilePic, setProfilePic] = useState("");
+
+  useEffect(() => {
+    setProfilePic(getCachedProfilePicture(userPictureKey));
+  }, [userPictureKey]);
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 60000);
@@ -252,14 +263,10 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setMobileMenuOpen(false);
   }, [location.pathname]);
 
-  useEffect(() => {
-    const handler = (e: Event) => {
-      setProfilePic((e as CustomEvent).detail || "");
-    };
-    window.addEventListener("profile-picture-updated", handler as EventListener);
-    return () =>
-      window.removeEventListener("profile-picture-updated", handler as EventListener);
-  }, []);
+  useEffect(
+    () => subscribeToProfilePictureChanges(userPictureKey, setProfilePic),
+    [userPictureKey]
+  );
 
   useEffect(() => {
     if (!user?.id && !user?.email) return;
@@ -284,16 +291,16 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
           row = data || row;
         }
         const pic = row?.profile_picture || "";
-        if (!cancelled && pic) {
+        if (!cancelled) {
           setProfilePic(pic);
-          localStorage.setItem("staff_profile_picture", pic);
+          writeCachedProfilePicture(userPictureKey, pic);
         }
       } catch {
-        // localStorage fallback already applied
+        // per-user cache fallback already applied
       }
     })();
     return () => { cancelled = true; };
-  }, [user?.id, user?.email]);
+  }, [user?.id, user?.email, userPictureKey]);
 
   return (
     <div className="flex h-screen bg-slate-50 font-sans text-slate-900 overflow-hidden">
@@ -337,7 +344,7 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <img src={profilePic} alt="" className="w-full h-full object-cover" />
               ) : (
                 <AvatarFallback className="bg-white text-sky-600 text-xs font-bold">
-                  {user?.fullName?.split(" ").map((n: string) => n[0]).join("")}
+                  {getUserInitials(user?.fullName) || <User className="w-4 h-4 text-sky-500" />}
                 </AvatarFallback>
               )}
             </Avatar>
@@ -405,7 +412,7 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
                         <img src={profilePic} alt="" className="w-full h-full object-cover" />
                       ) : (
                         <AvatarFallback className="bg-white text-sky-600 text-xs font-bold">
-                          {user?.fullName?.split(" ").map((n: string) => n[0]).join("")}
+                          {getUserInitials(user?.fullName) || <User className="w-4 h-4 text-sky-500" />}
                         </AvatarFallback>
                       )}
                     </Avatar>

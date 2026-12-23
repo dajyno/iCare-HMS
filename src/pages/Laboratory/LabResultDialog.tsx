@@ -2,14 +2,16 @@ import { useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/src/lib/supabase";
+import { Dialog } from "@/components/ui/dialog";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  DetailDialogBody,
+  DetailDialogContent,
+  DetailDialogFooter,
+  DetailDialogHeader,
+  DetailSection,
+} from "@/components/ui/detail-dialog";
 import { Button } from "@/components/ui/button";
-import { Printer, Edit3, Beaker, CalendarClock, FileText, User } from "lucide-react";
+import { Printer, Edit3, CalendarClock, FileText, User, FlaskConical } from "lucide-react";
 import { format } from "date-fns";
 import StatusBadge from "./StatusBadge";
 import { useGlobalSettings } from "@/src/context/GlobalSettingsContext";
@@ -127,26 +129,36 @@ const LabResultDialog = ({
     setTimeout(() => printWindow.print(), 300);
   }, [order, result]);
 
+  const patient = order?.patient;
+  const patientName =
+    `${patient?.firstName ?? ""} ${patient?.lastName ?? ""}`.trim() || "Lab Result";
+  const orderCode = `REQ-${order?.id?.slice(-6)?.toUpperCase() ?? "—"}`;
+  const initials =
+    `${patient?.firstName?.[0] ?? ""}${patient?.lastName?.[0] ?? ""}` || "LR";
+
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Beaker className="w-4 h-4" />
-            Result — {order?.test?.name ?? "Lab Test"}
-          </DialogTitle>
-        </DialogHeader>
-
-        <div className="space-y-5 py-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <span className="font-mono text-[11px] font-semibold text-slate-500">
-                {`REQ-${order?.id?.slice(-6)?.toUpperCase() ?? "—"}`}
-              </span>
-              <StatusBadge status={mapStatus(order?.status)} />
+      <DetailDialogContent size="sm">
+        <DetailDialogHeader
+          leading={
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sky-100 text-xs font-bold text-sky-700">
+              {initials}
             </div>
-          </div>
+          }
+          title={patientName}
+          subtitle={
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-medium text-slate-700">
+                {order?.test?.name ?? "Lab Test"}
+              </span>
+              <span className="hidden h-1 w-1 rounded-full bg-slate-300 sm:inline-block" />
+              <span className="font-mono text-[11px] text-slate-500">{orderCode}</span>
+            </div>
+          }
+          badge={<StatusBadge status={mapStatus(order?.status)} />}
+        />
 
+        <DetailDialogBody className="space-y-5">
           {resultLoading ? (
             <div className="space-y-4 py-4">
               <Skeleton className="h-10 w-48" />
@@ -156,62 +168,73 @@ const LabResultDialog = ({
               </div>
             </div>
           ) : result ? (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                    Result Value
-                  </p>
-                  <p className="text-lg font-bold font-mono text-slate-900">
-                    {result.result_value ?? "—"}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                    Unit
-                  </p>
-                  <p className="text-sm text-slate-700">{result.unit ?? "—"}</p>
-                </div>
-              </div>
+            <>
+              <DetailSection
+                title="Result"
+                icon={<FlaskConical className="h-3.5 w-3.5 text-sky-500" />}
+              >
+                <div className="rounded-xl border border-slate-200/70 bg-slate-50/60 p-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Result Value
+                      </p>
+                      <p className="break-words font-mono text-lg font-bold text-slate-900">
+                        {result.result_value ?? "—"}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Unit
+                      </p>
+                      <p className="break-words text-sm text-slate-700">
+                        {result.unit ?? "—"}
+                      </p>
+                    </div>
+                  </div>
 
-              {result.reference_range && (
-                <div>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                    Reference Range
-                  </p>
-                  <p className="text-sm text-slate-700">{result.reference_range}</p>
-                </div>
-              )}
+                  {result.reference_range && (
+                    <div className="mt-4 border-t border-slate-200/70 pt-3">
+                      <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Reference Range
+                      </p>
+                      <p className="break-words text-sm text-slate-700">
+                        {result.reference_range}
+                      </p>
+                    </div>
+                  )}
 
-              {result.interpretation && (
-                <div>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                    Interpretation
-                  </p>
-                  <p className="text-sm text-slate-700">
-                    {result.interpretation.replace(/^\[ATTACHMENT:.+?\]\n?/, "") || "—"}
-                  </p>
+                  {result.interpretation && (
+                    <div className="mt-4 border-t border-slate-200/70 pt-3">
+                      <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Interpretation
+                      </p>
+                      <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-700">
+                        {result.interpretation.replace(/^\[ATTACHMENT:.+?\]\n?/, "") || "—"}
+                      </p>
+                    </div>
+                  )}
                 </div>
-              )}
+              </DetailSection>
 
               {result.interpretation?.startsWith("[ATTACHMENT:") && (
-                <div className="flex items-center gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200">
+                <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
                   {(result as any).attachment_url ? (
                     <a
                       href={(result as any).attachment_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-2 text-[#005EB8] hover:underline"
+                      className="flex min-w-0 items-center gap-2 text-[#005EB8] hover:underline"
                     >
-                      <FileText className="w-4 h-4" />
-                      <span className="text-xs font-medium">
+                      <FileText className="h-4 w-4 shrink-0" />
+                      <span className="break-words text-xs font-medium">
                         {result.interpretation.match(/\[ATTACHMENT:(.+?)\]/)?.[1] ?? "Attached file"}
                       </span>
                     </a>
                   ) : (
                     <>
-                      <FileText className="w-4 h-4 text-[#005EB8]" />
-                      <span className="text-xs text-slate-700 font-medium">
+                      <FileText className="h-4 w-4 shrink-0 text-[#005EB8]" />
+                      <span className="break-words text-xs font-medium text-slate-700">
                         {result.interpretation.match(/\[ATTACHMENT:(.+?)\]/)?.[1] ?? "Attached file"}
                       </span>
                     </>
@@ -219,68 +242,84 @@ const LabResultDialog = ({
                 </div>
               )}
 
-              {/* Timestamps */}
-              <div className="space-y-2 pt-3 border-t border-slate-100">
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                  <CalendarClock className="w-3.5 h-3.5" />
-                  <span>Requested: {order?.createdAt ? format(new Date(order.createdAt), "MMM dd, yyyy HH:mm") : "—"}</span>
-                  {order?.requestedByName && (
-                    <>
-                      <span className="text-slate-300">·</span>
-                      <User className="w-3 h-3 text-slate-400" />
-                      <span className="font-medium text-slate-600">{order.requestedByName}</span>
-                    </>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                  <CalendarClock className="w-3.5 h-3.5" />
-                  <span>Completed: {result?.date ? format(new Date(result.date), "MMM dd, yyyy HH:mm") : "—"}</span>
-                  {order?.completedByName && (
-                    <>
-                      <span className="text-slate-300">·</span>
-                      <User className="w-3 h-3 text-slate-400" />
-                      <span className="font-medium text-slate-600">{order.completedByName}</span>
-                    </>
-                  )}
-                </div>
-                {(result as any)?.edited_at || (result as any)?.edited_by ? (
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                    <Edit3 className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Edited by <span className="font-medium text-slate-700">{(result as any)?.edited_by ?? "Lab Technician"}</span>{(result as any)?.edited_at && <span> on {format(new Date((result as any).edited_at), "MMM dd, yyyy HH:mm")}</span>}</span>
+              <DetailSection title="Timestamps">
+                <div className="space-y-2 rounded-xl border border-slate-200/70 bg-white p-3">
+                  <div className="flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-500">
+                    <CalendarClock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span className="min-w-0 break-words">
+                      Requested: {order?.createdAt ? format(new Date(order.createdAt), "MMM dd, yyyy HH:mm") : "—"}
+                      {order?.requestedByName && (
+                        <>
+                          <span className="mx-1 text-slate-300">·</span>
+                          <User className="mr-1 inline h-3 w-3 text-slate-400" />
+                          <span className="font-medium text-slate-600">{order.requestedByName}</span>
+                        </>
+                      )}
+                    </span>
                   </div>
-                ) : null}
-              </div>
-            </div>
+                  <div className="flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-500">
+                    <CalendarClock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span className="min-w-0 break-words">
+                      Completed: {result?.date ? format(new Date(result.date), "MMM dd, yyyy HH:mm") : "—"}
+                      {order?.completedByName && (
+                        <>
+                          <span className="mx-1 text-slate-300">·</span>
+                          <User className="mr-1 inline h-3 w-3 text-slate-400" />
+                          <span className="font-medium text-slate-600">{order.completedByName}</span>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  {(result as any)?.edited_at || (result as any)?.edited_by ? (
+                    <div className="flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-500">
+                      <Edit3 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span className="min-w-0 break-words">
+                        Edited by{" "}
+                        <span className="font-medium text-slate-700">
+                          {(result as any)?.edited_by ?? "Lab Technician"}
+                        </span>
+                        {(result as any)?.edited_at && (
+                          <span>
+                            {" "}
+                            on {format(new Date((result as any).edited_at), "MMM dd, yyyy HH:mm")}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              </DetailSection>
+            </>
           ) : (
             <div className="py-8 text-center text-sm text-slate-400">
               No results recorded yet. Click Edit to add results.
             </div>
           )}
+        </DetailDialogBody>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-9 px-4 gap-1.5 text-xs font-semibold"
-              onClick={handlePrint}
-            >
-              <Printer className="w-3.5 h-3.5" />
-              Print
-            </Button>
-            <Button
-              size="sm"
-              className="bg-[#005EB8] hover:bg-[#004d9a] text-white h-9 px-4 gap-1.5 text-xs font-semibold"
-              onClick={() => {
-                onClose();
-                onEdit();
-              }}
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-              Edit
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
+        <DetailDialogFooter>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-10 w-full sm:w-auto"
+            onClick={handlePrint}
+          >
+            <Printer className="mr-1.5 h-3.5 w-3.5" />
+            Print
+          </Button>
+          <Button
+            size="sm"
+            className="h-10 w-full gap-1.5 bg-[#005EB8] px-4 text-xs font-semibold text-white hover:bg-[#004d9a] sm:w-auto"
+            onClick={() => {
+              onClose();
+              onEdit();
+            }}
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+            Edit
+          </Button>
+        </DetailDialogFooter>
+      </DetailDialogContent>
     </Dialog>
   );
 };

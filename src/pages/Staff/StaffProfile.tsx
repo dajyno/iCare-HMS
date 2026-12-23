@@ -48,6 +48,7 @@ import { useStaff } from "./StaffContext";
 import { useBranch, useBranchWriteGuard } from "@/src/context/BranchContext";
 import { DEPARTMENT_CATEGORIES, getPositionsForDepartment, CLINICIAN_POSITIONS, getStaffRole } from "./data";
 import { normalizeRole } from "@/src/lib/roles";
+import { getUserPictureKey, setCachedProfilePicture } from "@/src/lib/profilePicture";
 import RoleSelect from "./RoleSelect";
 import { toast } from "sonner";
 
@@ -177,10 +178,7 @@ export default function StaffProfile() {
       setProfilePicture(dataUrl);
       await updateRecord(staff.staff_id, { profilePicture: dataUrl });
       if (isOwnProfile) {
-        localStorage.setItem("staff_profile_picture", dataUrl);
-        window.dispatchEvent(
-          new CustomEvent("profile-picture-updated", { detail: dataUrl })
-        );
+        setCachedProfilePicture(getUserPictureKey(user), dataUrl);
       }
     };
     reader.readAsDataURL(file);
@@ -229,10 +227,7 @@ export default function StaffProfile() {
     }
 
     if (profilePicture && isOwnProfile) {
-      localStorage.setItem("staff_profile_picture", profilePicture);
-      window.dispatchEvent(
-        new CustomEvent("profile-picture-updated", { detail: profilePicture })
-      );
+      setCachedProfilePicture(getUserPictureKey(user), profilePicture);
     }
     toast.success("Profile details saved");
     navigate(`/${hospital_slug}/staff`);

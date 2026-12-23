@@ -27,7 +27,15 @@ import {
 } from "@/components/ui/select";
 import { DEPARTMENT_CATEGORIES, getPositionsForDepartment, CLINICIAN_POSITIONS, getStaffRole } from "@/src/pages/Staff/data";
 import { normalizeRole } from "@/src/lib/roles";
-import { Mail, Phone, MapPin, Briefcase, Calendar, Camera, Pencil, Loader2 } from "lucide-react";
+import {
+  getUserInitials,
+  getUserPictureKey,
+  getCachedProfilePicture,
+  setCachedProfilePicture,
+  subscribeToProfilePictureChanges,
+  writeCachedProfilePicture,
+} from "@/src/lib/profilePicture";
+import { Mail, Phone, MapPin, Briefcase, Calendar, Camera, Pencil, Loader2, User } from "lucide-react";
 
 function formatDate(ts: string | null | undefined) {
   if (!ts) return "N/A";
@@ -41,9 +49,12 @@ function formatDate(ts: string | null | undefined) {
 const Profile = () => {
   const { user, refreshUser } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [profilePicture, setProfilePicture] = useState(() =>
-    localStorage.getItem("staff_profile_picture") || ""
-  );
+  const userPictureKey = getUserPictureKey(user);
+  const [profilePicture, setProfilePicture] = useState("");
+
+  useEffect(() => {
+    setProfilePicture(getCachedProfilePicture(userPictureKey));
+  }, [userPictureKey]);
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState("");
   const [editEmail, setEditEmail] = useState("");
@@ -83,21 +94,16 @@ const Profile = () => {
   });
 
   useEffect(() => {
-    const pic = (staffRecord as any)?.profile_picture;
-    if (pic) {
-      setProfilePicture(pic);
-      localStorage.setItem("staff_profile_picture", pic);
-    }
-  }, [(staffRecord as any)?.profile_picture, (staffRecord as any)?.staff_id]);
+    if (staffRecord === undefined) return; // still loading
+    const pic = (staffRecord as any)?.profile_picture || "";
+    setProfilePicture(pic);
+    writeCachedProfilePicture(userPictureKey, pic);
+  }, [staffRecord, userPictureKey]);
 
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const pic = (e as CustomEvent).detail || "";
-      setProfilePicture(pic);
-    };
-    window.addEventListener("profile-picture-updated", handler as EventListener);
-    return () => window.removeEventListener("profile-picture-updated", handler as EventListener);
-  }, []);
+  useEffect(
+    () => subscribeToProfilePictureChanges(userPictureKey, setProfilePicture),
+    [userPictureKey]
+  );
 
   const profileRole = normalizeRole(user?.role) || (staffRecord?.position
     ? getStaffRole({ position: staffRecord.position, role: staffRecord.role })
@@ -128,9 +134,7 @@ const Profile = () => {
     const reader = new FileReader();
     reader.onload = async (ev) => {
       const dataUrl = ev.target?.result as string;
-      setProfilePicture(dataUrl);
-      localStorage.setItem("staff_profile_picture", dataUrl);
-      window.dispatchEvent(new CustomEvent("profile-picture-updated", { detail: dataUrl }));
+      setCachedProfilePicture(userPictureKey, dataUrl);
 
       try {
         let staffRow: any = null;
@@ -217,10 +221,7 @@ const Profile = () => {
     }
   };
 
-  const initials = user?.fullName
-    ?.split(" ")
-    .map((n: string) => n[0])
-    .join("");
+  const initials = getUserInitials(user?.fullName);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
@@ -231,7 +232,7 @@ const Profile = () => {
               <AvatarImage src={profilePicture} alt="" />
             ) : null}
             <AvatarFallback className="text-2xl font-bold bg-sky-50 text-sky-600">
-              {initials}
+              {initials || <User className="w-8 h-8 text-sky-500" />}
             </AvatarFallback>
           </Avatar>
         </div>
@@ -356,7 +357,7 @@ const Profile = () => {
                     <AvatarImage src={profilePicture} alt="" />
                   ) : null}
                   <AvatarFallback className="text-lg font-bold bg-sky-50 text-sky-600">
-                    {initials}
+                    {initials || <User className="w-6 h-6 text-sky-500" />}
                   </AvatarFallback>
                 </Avatar>
                 <div

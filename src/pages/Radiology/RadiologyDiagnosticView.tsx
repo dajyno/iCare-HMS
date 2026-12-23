@@ -1,22 +1,20 @@
 import { useState, useEffect, useCallback } from "react";
-import { motion } from "motion/react";
 import { useAuth } from "@/src/context/AuthContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase, toCamel } from "@/src/lib/supabase";
 import { logAudit } from "@/src/lib/auditLogger";
+import { Dialog } from "@/components/ui/dialog";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
+  DetailDialogBody,
+  DetailDialogContent,
+  DetailDialogFooter,
+  DetailDialogHeader,
+} from "@/components/ui/detail-dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
   Save,
-  Scan,
   Loader2,
   FileText,
   Stethoscope,
@@ -288,77 +286,93 @@ const RadiologyDiagnosticView = ({
 
   const first = requests[0];
   const patientName = first?.patient
-    ? `${first.patient.firstName ?? ""} ${first.patient.lastName ?? ""}`.trim()
-    : "—";
+    ? `${first.patient.firstName ?? ""} ${first.patient.lastName ?? ""}`.trim() || "Radiology Report"
+    : "Radiology Report";
+  const initials =
+    `${first?.patient?.firstName?.[0] ?? ""}${first?.patient?.lastName?.[0] ?? ""}` || "RX";
+  const folderNo = first?.folderNo ?? first?.patient?.patientId ?? null;
+  const overallStatus = allCompleted
+    ? "Completed"
+    : requests.every((r: any) => r.status === "Cancelled")
+      ? "Cancelled"
+      : requests.some((r: any) => r.status === "InProgress" || r.status === "Completed")
+        ? "InProgress"
+        : "Requested";
+  const totalPrice = requests.reduce(
+    (sum: number, req: any) => sum + Number(req.exam?.price ?? 0),
+    0
+  );
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
-      <DialogContent className="sm:max-w-4xl max-h-[90vh] flex flex-col p-0">
-        <DialogHeader className="px-6 py-4 border-b border-slate-200 shrink-0">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="p-1.5 rounded-lg bg-indigo-50">
-                <Scan className="w-4 h-4 text-indigo-500" />
+      <DetailDialogContent size="xl">
+        <DetailDialogHeader
+          leading={
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-bold text-indigo-700">
+              {initials}
+            </div>
+          }
+          title={patientName}
+          subtitle={
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {folderNo && (
+                <span className="font-mono text-[11px] text-slate-500">
+                  Folder No: {folderNo}
+                </span>
+              )}
+              {first?.createdAt && (
+                <>
+                  <span className="hidden h-1 w-1 rounded-full bg-slate-300 sm:inline-block" />
+                  <span>{format(new Date(first.createdAt), "MMM dd, yyyy h:mm a")}</span>
+                </>
+              )}
+              <span className="hidden h-1 w-1 rounded-full bg-slate-300 sm:inline-block" />
+              <span>
+                {requests.length} examination{requests.length !== 1 ? "s" : ""}
+              </span>
+            </div>
+          }
+          badge={<StatusBadge status={overallStatus} />}
+        />
+
+        <DetailDialogBody className="space-y-4">
+          {!isPaid && (
+            <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5">
+              <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-200">
+                <span className="text-xs font-bold text-amber-700">!</span>
               </div>
-              <div>
-                <DialogTitle className="text-sm font-bold text-slate-900">
-                  Diagnostic Report
-                </DialogTitle>
-                <DialogDescription className="text-[11px] text-slate-500">
-                  {requests.length} examination{requests.length !== 1 ? "s" : ""} in this order
-                </DialogDescription>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-amber-800">UNPAID — Awaiting Payment</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-amber-700">
+                  Examination cannot be completed until payment is confirmed by the billing department.
+                </p>
               </div>
             </div>
+          )}
 
-          </div>
-        </DialogHeader>
-
-        {/* Patient Info Bar */}
-        <div className="px-4 sm:px-6 py-3 bg-slate-50 border-b border-slate-200 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center">
-              <User className="w-4 h-4 text-indigo-500" />
-            </div>
-            <div className="flex-1">
-              <p className="text-sm font-bold text-slate-900">{patientName}</p>
-              <div className="flex items-center gap-3 text-[11px] text-slate-500 mt-0.5">
-                {first?.patient?.patientId && (
-                  <span className="flex items-center gap-1">
-                    <FileText className="w-3 h-3" />
-                    {first.patient.patientId}
-                  </span>
-                )}
-                {first?.createdAt && (
-                  <span className="flex items-center gap-1">
-                    <Calendar className="w-3 h-3" />
-                    {new Date(first.createdAt).toLocaleDateString()}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Per-Exam Content */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
           {requests.map((req: any, idx: number) => (
-            <div key={req.id} className="bg-white rounded-xl border border-slate-200 shadow-sm">
-              <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-indigo-50 text-indigo-600 text-xs font-bold flex items-center justify-center">
+            <div
+              key={req.id}
+              className="overflow-hidden rounded-xl border border-slate-200/80 bg-white"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/60 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-xs font-bold text-indigo-600">
                     {idx + 1}
                   </span>
-                  <h3 className="text-sm font-bold text-slate-900">{req.exam?.name ?? "Examination"}</h3>
+                  <h3 className="break-words text-sm font-bold text-slate-900">
+                    {req.exam?.name ?? "Examination"}
+                  </h3>
                 </div>
                 <StatusBadge status={req.status} />
               </div>
-              <div className="p-4 sm:p-5 space-y-4">
+              <div className="space-y-4 p-4">
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                  <Label className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     Observation / Findings
                   </Label>
                   {allCompleted ? (
-                    <p className="text-base leading-relaxed text-slate-800 font-medium">
+                    <p className="whitespace-pre-wrap break-words text-sm font-medium leading-relaxed text-slate-800">
                       {findingsMap[req.id] || "No findings recorded."}
                     </p>
                   ) : (
@@ -368,16 +382,16 @@ const RadiologyDiagnosticView = ({
                         setFindingsMap((prev) => ({ ...prev, [req.id]: e.target.value }))
                       }
                       placeholder="Enter radiological findings / observations..."
-                      className="min-h-[80px] sm:min-h-[100px] text-sm leading-relaxed"
+                      className="min-h-[80px] text-sm leading-relaxed sm:min-h-[100px]"
                     />
                   )}
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                  <Label className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     Conclusion / Recommendations
                   </Label>
                   {allCompleted ? (
-                    <p className="text-base leading-relaxed text-slate-800 font-medium">
+                    <p className="whitespace-pre-wrap break-words text-sm font-medium leading-relaxed text-slate-800">
                       {conclusionMap[req.id] || "No conclusion recorded."}
                     </p>
                   ) : (
@@ -387,76 +401,67 @@ const RadiologyDiagnosticView = ({
                         setConclusionMap((prev) => ({ ...prev, [req.id]: e.target.value }))
                       }
                       placeholder="Enter conclusion and recommendations..."
-                      className="min-h-[80px] sm:min-h-[100px] text-sm leading-relaxed"
+                      className="min-h-[80px] text-sm leading-relaxed sm:min-h-[100px]"
                     />
                   )}
                 </div>
               </div>
             </div>
           ))}
-        </div>
 
-        {/* Compact Pricing Badge */}
-        <div className="shrink-0 border-t border-slate-200 bg-slate-50/50 px-4 sm:px-6 py-2.5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <DollarSign className="w-4 h-4 text-slate-400" />
-            <span className="text-sm font-semibold text-slate-900">
-              ₦{requests.reduce((sum: number, req: any) => sum + Number(req.exam?.price ?? 0), 0).toFixed(2)}
-            </span>
-            <span className="text-[11px] text-slate-400">·</span>
-            <span className="text-xs text-slate-500">
-              {requests.length} examination{requests.length !== 1 ? "s" : ""}
-            </span>
-          </div>
-        </div>
-
-        {/* Staff Info */}
-        <div className="shrink-0 border-t border-slate-200 bg-white px-4 sm:px-6 py-3">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-6">
-            <div className="flex items-center gap-2">
-              <Stethoscope className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Performed By:</span>
-              <span className="text-sm font-medium text-slate-900">{user?.fullName ?? "—"}</span>
+          <div className="rounded-xl border border-slate-200/70 bg-slate-50/60 p-4">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <DollarSign className="h-4 w-4 text-slate-400" />
+              <span className="text-sm font-semibold text-slate-900">
+                ₦{totalPrice.toFixed(2)}
+              </span>
+              <span className="text-[11px] text-slate-400">·</span>
+              <span className="text-xs text-slate-500">
+                {requests.length} examination{requests.length !== 1 ? "s" : ""}
+              </span>
             </div>
-            <div className="flex items-center gap-2">
-              <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Interpreted By:</span>
-              <span className="text-sm font-medium text-slate-900">{user?.fullName ?? "—"}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Unpaid Banner */}
-        {!isPaid && (
-          <div className="shrink-0 border-t border-amber-200 bg-amber-50 px-6 py-3 flex items-center gap-3">
-            <div className="w-5 h-5 rounded-full bg-amber-200 flex items-center justify-center shrink-0">
-              <span className="text-amber-700 text-xs font-bold">!</span>
-            </div>
-            <div>
-              <p className="text-sm font-bold text-amber-800">UNPAID — Awaiting Payment</p>
-              <p className="text-xs text-amber-700">
-                Examination cannot be completed until payment is confirmed by the billing department.
-              </p>
+            <div className="mt-3 flex flex-col gap-2 border-t border-slate-200/70 pt-3 text-xs sm:flex-row sm:flex-wrap sm:gap-x-6">
+              <div className="flex min-w-0 items-start gap-2">
+                <Stethoscope className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <span className="break-words">
+                  <span className="font-semibold uppercase tracking-wider text-slate-400">
+                    Performed By:
+                  </span>{" "}
+                  <span className="font-medium text-slate-900">
+                    {user?.fullName ?? "—"}
+                  </span>
+                </span>
+              </div>
+              <div className="flex min-w-0 items-start gap-2">
+                <User className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <span className="break-words">
+                  <span className="font-semibold uppercase tracking-wider text-slate-400">
+                    Interpreted By:
+                  </span>{" "}
+                  <span className="font-medium text-slate-900">
+                    {user?.fullName ?? "—"}
+                  </span>
+                </span>
+              </div>
             </div>
           </div>
-        )}
+        </DetailDialogBody>
 
-        {/* Footer Toolbar */}
-        <div className="shrink-0 border-t border-slate-200 bg-white px-6 py-3 flex items-center justify-end gap-2">
+        <DetailDialogFooter>
           {allCompleted ? (
             <>
               <Button
                 size="sm"
                 variant="outline"
-                className="h-9 px-4 gap-1.5 text-xs font-semibold"
+                className="h-10 w-full gap-1.5 px-4 text-xs font-semibold sm:w-auto"
                 onClick={handlePrint}
               >
-                <Printer className="w-3.5 h-3.5" /> Print
+                <Printer className="h-3.5 w-3.5" /> Print
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                className="h-9 px-4 text-xs font-semibold"
+                className="h-10 w-full px-4 text-xs font-semibold sm:w-auto"
                 onClick={onClose}
               >
                 Close
@@ -467,37 +472,37 @@ const RadiologyDiagnosticView = ({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-9 px-4 gap-1.5 text-xs font-semibold"
+                className="h-10 w-full gap-1.5 px-4 text-xs font-semibold sm:w-auto"
                 onClick={handleSave}
                 disabled={saveMutation.isPending || !isPaid}
                 title={!isPaid ? "Cannot save results until payment is confirmed" : undefined}
               >
-                <Save className="w-3.5 h-3.5" />
+                <Save className="h-3.5 w-3.5" />
                 {saveMutation.isPending ? "Saving..." : "Save Draft"}
               </Button>
               <Button
                 size="sm"
-                className="bg-emerald-600 hover:bg-emerald-700 text-white h-9 px-5 gap-2 font-semibold text-xs"
+                className="h-10 w-full gap-2 bg-emerald-600 px-5 text-xs font-semibold text-white hover:bg-emerald-700 sm:w-auto"
                 onClick={handleComplete}
                 disabled={completeMutation.isPending || !isPaid}
                 title={!isPaid ? "Cannot complete until payment is confirmed" : undefined}
               >
                 {completeMutation.isPending ? (
                   <span className="flex items-center gap-1.5">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     Processing...
                   </span>
                 ) : (
                   <>
-                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <CheckCircle2 className="h-3.5 w-3.5" />
                     Complete All
                   </>
                 )}
               </Button>
             </>
           )}
-        </div>
-      </DialogContent>
+        </DetailDialogFooter>
+      </DetailDialogContent>
     </Dialog>
   );
 };

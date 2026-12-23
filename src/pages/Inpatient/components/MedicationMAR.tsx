@@ -93,7 +93,7 @@ const TimeAllocator = ({
   selected: string[];
   onToggle: (hour: string) => void;
 }) => (
-  <div className="grid grid-cols-8 gap-1">
+  <div className="grid grid-cols-4 gap-1 sm:grid-cols-8">
     {HOURS.map((h) => (
       <button
         key={h}
@@ -341,7 +341,7 @@ const MedicationMAR = ({
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h3 className="text-sm font-semibold text-slate-700">
               MAR — Medication Administration Record
             </h3>
@@ -349,7 +349,7 @@ const MedicationMAR = ({
               size="sm"
               onClick={openNewDialog}
               disabled={!canWrite}
-              className="gap-1.5"
+              className="w-full gap-1.5 sm:w-auto"
               title={!canWrite ? "All Branches is a read-only overview." : undefined}
             >
               <Plus className="w-3.5 h-3.5" />
