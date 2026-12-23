@@ -30,10 +30,13 @@ const InpatientOverview = () => {
   const {
     state,
     loading,
+    loadingAdmissions,
     diagnostic,
     page,
     pageSize,
     admissionTotalCount,
+    searchQuery,
+    setSearchQuery,
     setPage,
     setPageSize,
     loadAdmissionClinicalData,
@@ -151,6 +154,9 @@ const InpatientOverview = () => {
         totalCount={admissionTotalCount}
         onPageChange={setPage}
         onPageSizeChange={(s: number) => { setPageSize(s); setPage(1); }}
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        isSearching={loadingAdmissions && !loading}
       />
 
       <Dialog

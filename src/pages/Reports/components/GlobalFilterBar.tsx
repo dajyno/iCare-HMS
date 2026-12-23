@@ -8,6 +8,7 @@ import type { GlobalFilters } from "../types";
 interface GlobalFilterBarProps {
   filters: GlobalFilters;
   onChange: (filters: GlobalFilters) => void;
+  onReset?: () => void;
   searchValue?: string;
   onSearchChange?: (value: string) => void;
   searchPlaceholder?: string;
@@ -16,6 +17,7 @@ interface GlobalFilterBarProps {
 export default function GlobalFilterBar({
   filters,
   onChange,
+  onReset,
   searchValue,
   onSearchChange,
   searchPlaceholder,
@@ -31,6 +33,10 @@ export default function GlobalFilterBar({
   };
 
   const handleReset = () => {
+    if (onReset) {
+      onReset();
+      return;
+    }
     const today = new Date();
     const thirtyDaysAgo = new Date(today);
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);

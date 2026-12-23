@@ -146,7 +146,7 @@ function addBranchScopeArgs(args: any[]): any[] {
   const branchId = _branchScope.writeBranchId;
   if (!branchId) return args;
   if (Array.isArray(data)) {
-    return [{ ...data, branch_id: branchId }, ...args.slice(1)];
+    return [data.map((row) => (row && typeof row === "object" ? { ...row, branch_id: branchId } : row)), ...args.slice(1)];
   }
   if (data && typeof data === "object") {
     return [{ ...data, branch_id: branchId }, ...args.slice(1)];
@@ -248,7 +248,7 @@ function addTenantArgs(args: any[], tenantId: string): any[] {
   if (!Array.isArray(args) || args.length === 0) return args;
   const data = args[0];
   if (Array.isArray(data)) {
-    return [{ ...data, tenant_id: tenantId }, ...args.slice(1)];
+    return [data.map((row) => (row && typeof row === "object" ? { ...row, tenant_id: tenantId } : row)), ...args.slice(1)];
   }
   if (data && typeof data === "object") {
     return [{ ...data, tenant_id: tenantId }, ...args.slice(1)];

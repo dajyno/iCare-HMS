@@ -13,6 +13,7 @@ import {
   ArrowUp,
   ArrowDown,
   Search,
+  Loader2,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {
@@ -71,6 +72,9 @@ const LabOrderTable = ({
   totalCount,
   onPageChange,
   onPageSizeChange,
+  searchValue,
+  onSearchChange,
+  isSearching = false,
 }: {
   orders: any[];
   onSelectOrder: (order: any) => void;
@@ -80,27 +84,17 @@ const LabOrderTable = ({
   totalCount: number;
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: number) => void;
+  searchValue: string;
+  onSearchChange: (value: string) => void;
+  isSearching?: boolean;
 }) => {
   const [sorting, setSorting] = useState<SortingState>([]);
-  const [globalFilter, setGlobalFilter] = useState("");
 
   const data = useMemo(() => {
     return Array.isArray(orders) ? orders : [];
   }, [orders]);
 
-  const filteredData = useMemo(() => {
-    if (!globalFilter.trim()) return data;
-    const q = globalFilter.toLowerCase();
-    return data.filter(
-      (r: any) =>
-        r.orderCode?.toLowerCase().includes(q) ||
-        r.testName?.toLowerCase().includes(q) ||
-        r.patientName?.toLowerCase().includes(q) ||
-        r.prescribedBy?.toLowerCase().includes(q) ||
-        r.status?.toLowerCase().includes(q) ||
-        r.paymentStatus?.toLowerCase().includes(q)
-    );
-  }, [data, globalFilter]);
+  const filteredData = data;
 
   const columns = useMemo(
     () => [
@@ -172,18 +166,22 @@ const LabOrderTable = ({
           </p>
         </div>
         <div className="relative w-full sm:w-64">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+          {isSearching ? (
+            <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-sky-500 animate-spin" />
+          ) : (
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+          )}
           <Input
-            value={globalFilter}
-            onChange={(e) => setGlobalFilter(e.target.value)}
-            placeholder="Filter orders..."
-            className="pl-9 h-9 text-sm bg-slate-50 border-slate-200"
+            value={searchValue}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search orders..."
+            className="pl-9 h-9 text-sm bg-slate-50 border-slate-200 transition-colors"
           />
         </div>
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto transition-opacity duration-200 ${isSearching ? "opacity-60" : "opacity-100"}`}>
           <Table>
             <TableHeader>
               {table.getHeaderGroups().map((hg) => (

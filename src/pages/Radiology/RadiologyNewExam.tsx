@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import ChipGrid from "./ChipGrid";
 import { toast } from "sonner";
+import ReferredByInput from "@/src/components/ReferredByInput";
 
 const RadiologyNewExam = ({ onBack, initialPatientId }: { onBack: () => void; initialPatientId?: string }) => {
   const { settings } = useGlobalSettings();
@@ -426,10 +427,10 @@ const RadiologyNewExam = ({ onBack, initialPatientId }: { onBack: () => void; in
               <Label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
                 Referred By
               </Label>
-              <Input
+              <ReferredByInput
                 value={referredBy}
-                onChange={(e) => setReferredBy(e.target.value)}
-                placeholder="Optional — e.g. Dr. Smith or external clinic"
+                onChange={setReferredBy}
+                placeholder="Optional — search or add referrer (e.g. Dr. Smith)"
                 className="h-9 text-sm"
               />
               <div className="h-[18px]" />

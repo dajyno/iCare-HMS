@@ -13,8 +13,12 @@ interface StaffContextType {
   page: number;
   pageSize: number;
   totalCount: number;
+  searchTerm: string;
+  roleFilter: string;
   setPage: (page: number) => void;
   setPageSize: (size: number) => void;
+  setSearchTerm: (term: string) => void;
+  setRoleFilter: (filter: string) => void;
   addRecord: (record: StaffRecord) => Promise<{ error?: any }>;
   updateRecord: (staffId: string, updates: Partial<StaffRecord>) => Promise<{ error?: any }>;
   deleteRecord: (staffId: string) => Promise<void>;
@@ -74,6 +78,26 @@ export const StaffProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [totalCount, setTotalCount] = useState(0);
+  const [searchTerm, setSearchTermState] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [roleFilter, setRoleFilterState] = useState("All Staff");
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  const setSearchTerm = (term: string) => {
+    setSearchTermState(term);
+    setPage(1);
+  };
+
+  const setRoleFilter = (filter: string) => {
+    setRoleFilterState(filter);
+    setPage(1);
+  };
 
   useEffect(() => {
     setPage(1);
@@ -147,12 +171,27 @@ export const StaffProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
+    const safeSearch = debouncedSearch.replace(/[,()]/g, " ").replace(/\s+/g, " ").trim();
     let query = (supabase as any)
       .from("staff")
-      .select("*", { count: "exact" })
-      .order("created_at", { ascending: false })
-      .range(from, to);
+      .select("*", { count: "exact" });
     if (scopedStaffIds) query = query.in("staff_id", scopedStaffIds);
+    if (roleFilter === "Administration") {
+      query = query.eq("department", "Administrative");
+    } else if (roleFilter === "Others") {
+      query = query
+        .neq("position", "Medical Doctors")
+        .neq("position", "Nursing")
+        .neq("department", "Administrative");
+    } else if (roleFilter && roleFilter !== "All Staff") {
+      query = query.eq("position", roleFilter);
+    }
+    if (safeSearch) {
+      query = query.or(
+        `name.ilike.%${safeSearch}%,staff_id.ilike.%${safeSearch}%,department.ilike.%${safeSearch}%,email.ilike.%${safeSearch}%`
+      );
+    }
+    query = query.order("created_at", { ascending: false }).range(from, to);
 
     const { data: staffRows, error, count } = await query;
     if (error) {
@@ -215,7 +254,7 @@ export const StaffProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   useEffect(() => {
     void loadRecords();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, user?.tenantId, page, pageSize, currentBranchId, multiBranchEnabled, branches.length]);
+  }, [user?.id, user?.tenantId, page, pageSize, debouncedSearch, roleFilter, currentBranchId, multiBranchEnabled, branches.length]);
 
   const addRecord = async (record: StaffRecord) => {
     assertBranchWritable();
@@ -265,8 +304,12 @@ export const StaffProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       page,
       pageSize,
       totalCount,
+      searchTerm,
+      roleFilter,
       setPage,
       setPageSize,
+      setSearchTerm,
+      setRoleFilter,
       addRecord,
       updateRecord,
       deleteRecord,

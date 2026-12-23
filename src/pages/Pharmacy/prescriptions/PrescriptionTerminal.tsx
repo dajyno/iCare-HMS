@@ -10,7 +10,7 @@ import {
   flexRender,
   SortingState,
 } from "@tanstack/react-table";
-import { Search, Pill, ArrowUpDown, ArrowUp, ArrowDown, Plus } from "lucide-react";
+import { Search, Loader2, Pill, ArrowUpDown, ArrowUp, ArrowDown, Plus } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -53,7 +53,7 @@ const PrescriptionTerminal = () => {
   const deferredFilter = useDeferredValue(globalFilter);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const { data: prescriptionResult, isLoading, error } = usePrescriptionQueue({
+  const { data: prescriptionResult, isLoading, isFetching, error } = usePrescriptionQueue({
     page,
     pageSize,
     search: deferredFilter,
@@ -196,7 +196,11 @@ const PrescriptionTerminal = () => {
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-100 bg-slate-50/30 flex items-center justify-between">
           <div className="relative w-full sm:max-w-xs">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+            {isFetching && !isLoading ? (
+              <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-sky-500 animate-spin" />
+            ) : (
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+            )}
             <Input
               value={globalFilter}
               onChange={(e) => setGlobalFilter(e.target.value)}
@@ -206,7 +210,7 @@ const PrescriptionTerminal = () => {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto transition-opacity duration-200 ${isFetching && !isLoading ? "opacity-60" : "opacity-100"}`}>
           <Table>
             <TableHeader>
               {table.getHeaderGroups().map((hg) => (

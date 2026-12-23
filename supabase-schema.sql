@@ -972,6 +972,7 @@ create table if not exists public.radiology_requests (
   id uuid not null default gen_random_uuid() primary key,
   patient_id uuid not null references public.patients(id) on delete cascade,
   exam_id uuid not null references public.radiology_exams(id) on delete cascade,
+  consultation_id uuid references public.consultations(id),
   folder_no text,
   batch_id text,
   status text not null default 'Requested' check (status in ('Requested','InProgress','Completed','Cancelled')),

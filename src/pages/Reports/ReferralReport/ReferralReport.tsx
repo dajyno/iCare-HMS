@@ -9,12 +9,14 @@ import type { GlobalFilters } from "../types";
 const naira = (v: number) =>
   `₦${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+const DEFAULT_REFERRAL_FILTERS: GlobalFilters = {
+  dateFrom: null,
+  dateTo: null,
+  department: "all",
+};
+
 export default function ReferralReport() {
-  const [filters, setFilters] = useState<GlobalFilters>({
-    dateFrom: new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10),
-    dateTo: new Date().toISOString().slice(0, 10),
-    department: "all",
-  });
+  const [filters, setFilters] = useState<GlobalFilters>(DEFAULT_REFERRAL_FILTERS);
   const [search, setSearch] = useState("");
   const [selectedReferrer, setSelectedReferrer] = useState<string | null>(null);
 
@@ -42,6 +44,7 @@ export default function ReferralReport() {
       <GlobalFilterBar
         filters={filters}
         onChange={setFilters}
+        onReset={() => setFilters(DEFAULT_REFERRAL_FILTERS)}
         searchValue={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search referrers..."
@@ -100,7 +103,11 @@ export default function ReferralReport() {
           {isLoading ? (
             <div className="text-xs text-slate-400 p-4">Loading...</div>
           ) : (data?.rows ?? []).length === 0 ? (
-            <div className="text-xs text-slate-400 p-4">No referred requests in the selected range</div>
+            <div className="text-xs text-slate-400 p-4">
+              {filters.dateFrom || filters.dateTo
+                ? "No referred requests in the selected date range"
+                : "No referred requests yet"}
+            </div>
           ) : filteredRows.length === 0 ? (
             <div className="text-xs text-slate-400 p-4">No referrers match "{search}"</div>
           ) : (
