@@ -191,6 +191,7 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
       { icon: Scan, label: "Radiology", href: p("/radiology") },
       { icon: Pill, label: "Pharmacy", children: [
         { label: "Prescription", href: p("/pharmacy/prescriptions") },
+        { label: "Dispensing Log", href: p("/pharmacy/dispensing-log") },
         { label: "Inventory", href: p("/pharmacy/inventory") },
         { label: "Analytics", href: p("/pharmacy/analytics") },
       ]},

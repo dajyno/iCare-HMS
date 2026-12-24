@@ -51,7 +51,7 @@ export const MODULE_ROUTE_MAP: Record<string, string[]> = {
   emr: ["/consultations", "/consultations/workspace", "/consultations/vitals", "/emr"],
   reception: ["/appointments", "/patients"],
   billing: ["/billing"],
-  pharmacy: ["/pharmacy", "/pharmacy/prescriptions", "/pharmacy/inventory", "/pharmacy/analytics"],
+  pharmacy: ["/pharmacy", "/pharmacy/prescriptions", "/pharmacy/dispensing-log", "/pharmacy/inventory", "/pharmacy/analytics"],
   laboratory: ["/laboratory"],
   hmo_insurance: ["/patients/hmo"],
   multi_branch: [],

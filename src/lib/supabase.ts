@@ -41,6 +41,8 @@ export const BRANCH_SCOPED_TABLES = new Set<string>([
   "vital_signs",
   "prescriptions",
   "prescription_items",
+  "dispenses",
+  "dispense_items",
   "lab_tests",
   "lab_requests",
   "lab_results",

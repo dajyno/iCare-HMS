@@ -2,20 +2,35 @@ import { useState, useMemo, useEffect } from "react";
 import type * as React from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { format } from "date-fns";
 import { supabase, toCamel } from "@/src/lib/supabase";
 import { useAuth } from "@/src/context/AuthContext";
 import {
   HeartPulse, Plus, AlertCircle, Thermometer,
-  Activity, Scale, Droplets, Weight, Ruler, Eye
+  Activity, Scale, Droplets, Weight, Ruler
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import {
+  DetailDialogBody,
+  DetailDialogContent,
+  DetailDialogFooter,
+  DetailDialogHeader,
+  DetailSection,
+} from "@/components/ui/detail-dialog";
 import SearchableSelect from "@/components/ui/searchable-select";
 import Pagination from "@/components/ui/pagination";
+import { getRowActivationProps } from "@/src/lib/rowActivation";
 import { toast } from "sonner";
+
+function formatRecordDate(value?: string | null) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : format(date, "MMM dd, yyyy h:mm a");
+}
 
 const VITAL_SIGNS_LIST_COLUMNS = [
   "id",
@@ -163,7 +178,7 @@ const VitalSigns = () => {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 border-b border-slate-100">
               <tr>
-                {Array.from({ length: 8 }).map((_, i) => (
+                {Array.from({ length: 7 }).map((_, i) => (
                   <th key={i} className="px-4 py-3">
                     <Skeleton className="h-4 w-20" />
                   </th>
@@ -173,7 +188,7 @@ const VitalSigns = () => {
             <tbody>
               {Array.from({ length: 5 }).map((_, r) => (
                 <tr key={r} className="border-b border-slate-100">
-                  {Array.from({ length: 8 }).map((_, c) => (
+                  {Array.from({ length: 7 }).map((_, c) => (
                     <td key={c} className="px-4 py-3">
                       <Skeleton className={`h-4 ${c === 0 ? "w-32" : "w-14 mx-auto"}`} />
                     </td>
@@ -210,53 +225,63 @@ const VitalSigns = () => {
         </Button>
       </div>
 
-      <div className="bg-white rounded-xl border shadow-sm overflow-hidden">
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-slate-500 font-medium border-b border-slate-100">
+            <thead className="border-b border-slate-100 bg-slate-50/80">
               <tr>
-                <th className="px-4 py-3 text-left min-w-[180px]">Patient</th>
-                <th className="px-4 py-3 text-left whitespace-nowrap">Date</th>
-                <th className="px-4 py-3 text-center whitespace-nowrap">Temp (°C)</th>
-                <th className="px-4 py-3 text-center whitespace-nowrap">BP (mmHg)</th>
-                <th className="px-4 py-3 text-center whitespace-nowrap">Pulse (bpm)</th>
-                <th className="px-4 py-3 text-center whitespace-nowrap">Weight (kg)</th>
-                <th className="px-4 py-3 text-center whitespace-nowrap">Height (cm)</th>
-                <th className="px-4 py-3 text-center"></th>
+                <th className="min-w-[180px] px-5 py-3.5 text-left text-[10px] font-bold uppercase tracking-wider text-slate-500">Patient Name</th>
+                <th className="whitespace-nowrap px-5 py-3.5 text-left text-[10px] font-bold uppercase tracking-wider text-slate-500">Date / Time</th>
+                <th className="whitespace-nowrap px-4 py-3.5 text-center text-[10px] font-bold uppercase tracking-wider text-slate-500">Temp (°C)</th>
+                <th className="whitespace-nowrap px-4 py-3.5 text-center text-[10px] font-bold uppercase tracking-wider text-slate-500">BP (mmHg)</th>
+                <th className="whitespace-nowrap px-4 py-3.5 text-center text-[10px] font-bold uppercase tracking-wider text-slate-500">Pulse (bpm)</th>
+                <th className="whitespace-nowrap px-4 py-3.5 text-center text-[10px] font-bold uppercase tracking-wider text-slate-500">Weight (kg)</th>
+                <th className="whitespace-nowrap px-4 py-3.5 text-center text-[10px] font-bold uppercase tracking-wider text-slate-500">Height (cm)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {!Array.isArray(vitals) || vitals.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-slate-400">No vital signs recorded yet.</td>
+                  <td colSpan={7} className="px-4 py-14 text-center">
+                    <div className="flex flex-col items-center gap-2 text-slate-400">
+                      <HeartPulse className="h-8 w-8" />
+                      <span className="text-sm">No vital signs recorded yet.</span>
+                    </div>
+                  </td>
                 </tr>
               ) : (
                 paginatedVitals.map((v: any) => {
                   const patient = v.consultation?.patient;
+                  const initials = `${patient?.firstName?.[0] ?? ""}${patient?.lastName?.[0] ?? ""}` || "PT";
                   return (
-                    <tr key={v.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <div className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-xs shrink-0">
-                            {patient?.firstName?.[0]}{patient?.lastName?.[0]}
+                    <tr
+                      key={v.id}
+                      {...getRowActivationProps(
+                        () => setShowDetailModal(v),
+                        "hover:bg-sky-50/40"
+                      )}
+                    >
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sky-50 text-xs font-bold text-sky-600">
+                            {initials}
                           </div>
                           <div className="min-w-0">
-                            <div className="font-semibold text-slate-900 text-xs truncate">{patient?.firstName} {patient?.lastName}</div>
-                            <div className="text-[10px] font-mono text-slate-400 truncate">{patient?.patientId}</div>
+                            <div className="truncate text-xs font-semibold text-slate-900">
+                              {[patient?.firstName, patient?.lastName].filter(Boolean).join(" ") || "Unknown patient"}
+                            </div>
+                            <div className="truncate font-mono text-[10px] text-slate-400">{patient?.patientId ?? "—"}</div>
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">{v.consultation?.createdAt ? new Date(v.consultation.createdAt).toLocaleString() : ""}</td>
-                      <td className="px-4 py-3 text-center font-mono text-sm">{v.temperature ?? "-"}</td>
-                      <td className="px-4 py-3 text-center font-mono text-sm">{v.bloodPressure ?? "-"}</td>
-                      <td className="px-4 py-3 text-center font-mono text-sm">{v.pulseRate ?? "-"}</td>
-                      <td className="px-4 py-3 text-center font-mono text-sm">{v.weight ?? "-"}</td>
-                      <td className="px-4 py-3 text-center font-mono text-sm">{v.height ?? "-"}</td>
-                      <td className="px-4 py-3 text-center">
-                        <Button variant="ghost" size="sm" className="h-8 text-blue-600" onClick={() => setShowDetailModal(v)}>
-                          <Eye className="w-4 h-4 mr-1" /> View
-                        </Button>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-slate-500">
+                        {formatRecordDate(v.consultation?.createdAt)}
                       </td>
+                      <td className="px-4 py-3.5 text-center font-mono text-sm tabular-nums text-slate-700">{v.temperature ?? "—"}</td>
+                      <td className="px-4 py-3.5 text-center font-mono text-sm tabular-nums text-slate-700">{v.bloodPressure ?? "—"}</td>
+                      <td className="px-4 py-3.5 text-center font-mono text-sm tabular-nums text-slate-700">{v.pulseRate ?? "—"}</td>
+                      <td className="px-4 py-3.5 text-center font-mono text-sm tabular-nums text-slate-700">{v.weight ?? "—"}</td>
+                      <td className="px-4 py-3.5 text-center font-mono text-sm tabular-nums text-slate-700">{v.height ?? "—"}</td>
                     </tr>
                   );
                 })
@@ -268,44 +293,74 @@ const VitalSigns = () => {
         <Pagination currentPage={page} pageSize={pageSize} totalItems={Array.isArray(vitals) ? vitals.length : 0} onPageChange={setPage} onPageSizeChange={setPageSize} />
       </div>
 
-      {/* View Detail Modal */}
+      {/* Vital signs detail */}
       <Dialog open={!!showDetailModal} onOpenChange={(o) => { if (!o) setShowDetailModal(null); }}>
-        <DialogContent className="w-[95vw] max-w-md">
-          <DialogHeader>
-            <DialogTitle>Vital Signs Details</DialogTitle>
-            <DialogDescription>
-                {showDetailModal?.consultation?.patient?.firstName} {showDetailModal?.consultation?.patient?.lastName} — {showDetailModal?.consultation?.createdAt ? new Date(showDetailModal.consultation.createdAt).toLocaleString() : ""}
-              </DialogDescription>
-            </DialogHeader>
-            {showDetailModal && (() => {
-              const vs = showDetailModal;
-              const items = [
-                { label: "Temperature", value: vs.temperature != null ? `${vs.temperature} °C` : "-", icon: Thermometer },
-                { label: "Blood Pressure", value: vs.bloodPressure ?? "-", icon: Activity },
-                { label: "Pulse Rate", value: vs.pulseRate != null ? `${vs.pulseRate} bpm` : "-", icon: HeartPulse },
-                { label: "Respiratory Rate", value: vs.respiratoryRate != null ? `${vs.respiratoryRate} /min` : "-", icon: Activity },
-                { label: "Oxygen Saturation", value: vs.oxygenSaturation != null ? `${vs.oxygenSaturation} %` : "-", icon: Droplets },
-                { label: "Weight", value: vs.weight != null ? `${vs.weight} kg` : "-", icon: Scale },
-                { label: "Height", value: vs.height != null ? `${vs.height} cm` : "-", icon: Ruler },
-                { label: "BMI", value: vs.bmi ?? "-", icon: Weight },
-              ];
+        <DetailDialogContent size="md">
+          {showDetailModal && (() => {
+            const vs = showDetailModal;
+            const patient = vs.consultation?.patient;
+            const patientName = [patient?.firstName, patient?.lastName].filter(Boolean).join(" ") || "Vital Signs";
+            const initials = `${patient?.firstName?.[0] ?? ""}${patient?.lastName?.[0] ?? ""}` || "VS";
+            const items = [
+              { label: "Temperature", value: vs.temperature != null ? `${vs.temperature} °C` : "—", icon: Thermometer },
+              { label: "Blood Pressure", value: vs.bloodPressure ?? "—", icon: Activity },
+              { label: "Pulse Rate", value: vs.pulseRate != null ? `${vs.pulseRate} bpm` : "—", icon: HeartPulse },
+              { label: "Respiratory Rate", value: vs.respiratoryRate != null ? `${vs.respiratoryRate} /min` : "—", icon: Activity },
+              { label: "Oxygen Saturation", value: vs.oxygenSaturation != null ? `${vs.oxygenSaturation} %` : "—", icon: Droplets },
+              { label: "Weight", value: vs.weight != null ? `${vs.weight} kg` : "—", icon: Scale },
+              { label: "Height", value: vs.height != null ? `${vs.height} cm` : "—", icon: Ruler },
+              { label: "BMI", value: vs.bmi ?? "—", icon: Weight },
+            ];
             return (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 py-4">
-                {items.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <div key={item.label} className="bg-slate-50 rounded-lg p-3">
-                      <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
-                        <Icon className="w-3 h-3" /> {item.label}
-                      </div>
-                      <div className="font-semibold text-slate-900">{item.value}</div>
+              <>
+                <DetailDialogHeader
+                  leading={
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sky-100 text-sm font-bold text-sky-700">
+                      {initials}
                     </div>
-                  );
-                })}
-              </div>
+                  }
+                  title={patientName}
+                  subtitle={
+                    <span>
+                      {patient?.patientId ? `${patient.patientId} · ` : ""}
+                      {formatRecordDate(vs.consultation?.createdAt)}
+                    </span>
+                  }
+                />
+                <DetailDialogBody>
+                  <DetailSection
+                    title="Measurements"
+                    icon={<Activity className="h-3.5 w-3.5 text-sky-500" />}
+                  >
+                    <div className="grid grid-cols-2 gap-3">
+                      {items.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <div key={item.label} className="min-w-0 rounded-xl border border-slate-200/70 bg-slate-50/70 p-3">
+                            <div className="mb-1 flex items-center gap-1.5 text-[11px] text-slate-500">
+                              <Icon className="h-3 w-3 shrink-0" />
+                              <span className="truncate">{item.label}</span>
+                            </div>
+                            <div className="break-words text-sm font-semibold tabular-nums text-slate-900">{item.value}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </DetailSection>
+                </DetailDialogBody>
+                <DetailDialogFooter>
+                  <Button
+                    variant="outline"
+                    className="h-10 w-full sm:w-auto"
+                    onClick={() => setShowDetailModal(null)}
+                  >
+                    Close
+                  </Button>
+                </DetailDialogFooter>
+              </>
             );
           })()}
-        </DialogContent>
+        </DetailDialogContent>
       </Dialog>
 
       {/* Add Vital Signs Modal */}
