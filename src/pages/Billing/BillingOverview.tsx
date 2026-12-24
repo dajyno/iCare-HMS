@@ -35,7 +35,7 @@ import {
   type InvoiceSummary,
 } from "./billingTypes";
 import NewInvoiceModal from "./NewInvoiceModal";
-import InvoiceActionDrawer from "./InvoiceActionDrawer";
+import InvoiceDetailDialog from "./InvoiceDetailDialog";
 import { useBankAccounts } from "../Accounting/hooks";
 import SearchableSelect from "@/components/ui/searchable-select";
 import type { SearchableOption } from "@/components/ui/searchable-select";
@@ -658,8 +658,8 @@ const BillingOverview = () => {
         onClose={() => setShowNewInvoice(false)}
       />
 
-      {/* Action Drawer */}
-      <InvoiceActionDrawer
+      {/* Invoice detail */}
+      <InvoiceDetailDialog
         invoice={selectedInvoice}
         open={!!selectedInvoice}
         onClose={() => setSelectedInvoice(null)}

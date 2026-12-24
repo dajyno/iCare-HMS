@@ -1,6 +1,18 @@
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import { motion } from "motion/react";
-import { Pill, Calendar, User, Hash, CheckCircle2, Loader2, FileText, AlertCircle, Clock } from "lucide-react";
+import {
+  Pill,
+  Calendar,
+  User,
+  Hash,
+  CheckCircle2,
+  Loader2,
+  FileText,
+  AlertCircle,
+  Clock,
+  Minus,
+  Plus,
+} from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +24,66 @@ import PrescriptionBadge from "./PrescriptionBadge";
 import { useDispense } from "../hooks";
 import type { PharmacyPrescription } from "../types";
 
+interface DispenseResult {
+  status: string;
+  remaining: boolean;
+}
+
+const QuantityInput = ({
+  value,
+  max,
+  ariaLabel,
+  onChange,
+}: {
+  value: number;
+  max: number;
+  ariaLabel: string;
+  onChange: (quantity: number) => void;
+}) => {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = (raw: string) => {
+    if (raw === "") {
+      setDraft(String(value));
+      return;
+    }
+    const parsed = parseInt(raw, 10);
+    const clamped = Math.min(Math.max(parsed || 1, 1), max);
+    setDraft(String(clamped));
+    if (clamped !== value) onChange(clamped);
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      aria-label={ariaLabel}
+      value={draft}
+      onChange={(event) => {
+        const raw = event.target.value.replace(/[^\d]/g, "");
+        if (raw === "") {
+          setDraft("");
+          return;
+        }
+        const parsed = parseInt(raw, 10);
+        if (parsed === 0) {
+          setDraft("0");
+          return;
+        }
+        const clamped = Math.min(parsed, max);
+        setDraft(String(clamped));
+        if (clamped !== value) onChange(clamped);
+      }}
+      onBlur={(event) => commit(event.target.value.replace(/[^\d]/g, ""))}
+      className="h-7 w-12 rounded-md border border-slate-200 bg-white text-center font-mono text-xs tabular-nums text-slate-800 focus:border-sky-400 focus:outline-none"
+    />
+  );
+};
+
 const PrescriptionDetail = ({
   prescription,
   onClose,
@@ -19,15 +91,24 @@ const PrescriptionDetail = ({
   prescription: PharmacyPrescription;
   onClose: () => void;
 }) => {
-  const [dispensedMap, setDispensedMap] = useState<Record<number, number>>({});
   const dispense = useDispense();
+  const [selectedByKey, setSelectedByKey] = useState<Record<string, number>>({});
   const [dispenseError, setDispenseError] = useState<string | null>(null);
-  const [dispensed, setDispensed] = useState(false);
+  const [result, setResult] = useState<DispenseResult | null>(null);
 
   const isPaid = prescription.orderStatus === "Paid";
+  const isPartiallyCompleted = prescription.orderStatus === "Partially Completed";
   const isUnpaid = prescription.orderStatus === "Unpaid";
   const isCompleted = prescription.orderStatus === "All Completed";
-  const canDispense = isPaid && !dispensed;
+  const canDispense = (isPaid || isPartiallyCompleted) && !result;
+
+  const alreadyRecorded = prescription.items.some((item) => item.qtyDispensed > 0);
+
+  useEffect(() => {
+    setSelectedByKey({});
+    setDispenseError(null);
+    setResult(null);
+  }, [prescription.id]);
 
   const initials =
     prescription.patientName
@@ -36,37 +117,84 @@ const PrescriptionDetail = ({
       .join("")
       .slice(0, 2) || "RX";
 
-  const activePrescription = useMemo(() => ({
-    ...prescription,
-    items: prescription.items.map((item, i) => ({
-      ...item,
-      qtyDispensed: dispensedMap[i] ?? 0,
-    })),
-  }), [prescription, dispensedMap]);
+  const itemKey = useCallback(
+    (index: number, id?: string) => id ?? `idx-${index}`,
+    []
+  );
 
-  const anyDispensed = (Object.values(dispensedMap) as number[]).some((v) => v > 0);
+  const activePrescription = useMemo<PharmacyPrescription>(
+    () => ({
+      ...prescription,
+      items: prescription.items.map((item, i) => ({
+        ...item,
+        // For the dispense action, qtyDispensed represents the amount being
+        // dispensed in THIS event, not the cumulative lifetime amount.
+        qtyDispensed: selectedByKey[itemKey(i, item.id)] ?? 0,
+      })),
+    }),
+    [prescription, selectedByKey, itemKey]
+  );
 
-  const toggleItem = useCallback((index: number) => {
-    setDispensedMap((prev: any) => {
-      const already = prev[index] ?? 0;
-      if (already > 0) {
+  const selectedItems = activePrescription.items.filter((i) => i.qtyDispensed > 0);
+  const anySelected = selectedItems.length > 0;
+  const selectedTotal = selectedItems.reduce(
+    (sum, item) => sum + item.qtyDispensed * item.unitPrice,
+    0
+  );
+
+  const setItemQuantity = useCallback(
+    (index: number, itemId: string | undefined, quantity: number) => {
+      const key = itemKey(index, itemId);
+      const item = prescription.items[index];
+      if (!item) return;
+      const max = item.qtyRemaining ?? Math.max(item.qtyPrescribed - item.qtyDispensed, 0);
+      setDispenseError(null);
+      setSelectedByKey((prev) => {
         const next = { ...prev };
-        delete next[index];
+        if (quantity <= 0 || max <= 0) {
+          delete next[key];
+        } else {
+          next[key] = Math.min(Math.floor(quantity), max);
+        }
         return next;
-      }
-      return { ...prev, [index]: prescription.items[index]?.qtyPrescribed ?? 1 };
-    });
-  }, [prescription]);
+      });
+    },
+    [prescription, itemKey]
+  );
+
+  const toggleItem = useCallback(
+    (index: number, itemId: string | undefined) => {
+      const key = itemKey(index, itemId);
+      const item = prescription.items[index];
+      if (!item) return;
+      const max = item.qtyRemaining ?? Math.max(item.qtyPrescribed - item.qtyDispensed, 0);
+      if (max <= 0) return;
+      setDispenseError(null);
+      setSelectedByKey((prev) => {
+        const next = { ...prev };
+        if ((next[key] ?? 0) > 0) {
+          delete next[key];
+        } else {
+          next[key] = max;
+        }
+        return next;
+      });
+    },
+    [prescription, itemKey]
+  );
 
   const handleDispense = async () => {
     setDispenseError(null);
-    if (!anyDispensed) {
-      setDispenseError("Check at least one medication to dispense.");
+    if (!anySelected) {
+      setDispenseError("Select at least one medication to dispense.");
       return;
     }
     try {
-      await dispense.mutateAsync(activePrescription);
-      setDispensed(true);
+      const response = await dispense.mutateAsync(activePrescription);
+      setResult({
+        status: response.status,
+        remaining: response.status === "PartiallyDispensed",
+      });
     } catch (err: any) {
       const msg = err?.message || err?.toString() || "Dispense failed";
       setDispenseError(msg);
@@ -87,21 +215,37 @@ const PrescriptionDetail = ({
           {prescription.patientCode}
         </span>
       }
-      badge={<PrescriptionBadge status={prescription.orderStatus} />}
+      badge={
+        <PrescriptionBadge
+          status={
+            result
+              ? result.remaining
+                ? "Partially Completed"
+                : "All Completed"
+              : prescription.orderStatus
+          }
+        />
+      }
     />
   );
 
-  if (dispensed) {
+  if (result) {
     return (
       <>
         {header}
         <DetailDialogBody className="space-y-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-emerald-600">
             <CheckCircle2 className="h-4 w-4" />
-            <span>Dispensed successfully</span>
+            <span>
+              {result.remaining
+                ? "Selected items dispensed"
+                : "Prescription dispensed successfully"}
+            </span>
           </div>
           <p className="text-xs leading-relaxed text-slate-500">
-            Stock has been deducted and prescription marked as completed.
+            {result.remaining
+              ? "Stock has been deducted and this event was recorded in the Dispensing Log. The remaining items are still available to dispense from this prescription later."
+              : "Stock has been deducted, this event was recorded in the Dispensing Log, and the prescription is now fully completed."}
           </p>
         </DetailDialogBody>
         <DetailDialogFooter>
@@ -149,10 +293,20 @@ const PrescriptionDetail = ({
             </div>
           )}
           {isCompleted && (
-            <div className="flex items-center gap-2 text-sm text-emerald-600">
-              <Clock className="h-3.5 w-3.5 shrink-0" />
+            <div className="flex items-start gap-2 text-sm text-emerald-600 sm:col-span-2">
+              <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="text-xs font-semibold">
-                Dispensed: {format(new Date(), "MMM dd, yyyy")}
+                {alreadyRecorded
+                  ? "All items have been dispensed and recorded."
+                  : "Completed before dispensing history was recorded."}
+              </span>
+            </div>
+          )}
+          {isPartiallyCompleted && (
+            <div className="flex items-start gap-2 text-sm text-amber-600 sm:col-span-2">
+              <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span className="text-xs font-semibold">
+                Partially dispensed — the remaining quantities can be dispensed now or later.
               </span>
             </div>
           )}
@@ -163,24 +317,33 @@ const PrescriptionDetail = ({
             Medications
           </h3>
           <div className="space-y-2">
-            {activePrescription.items.map((item, i) => {
-              const selected = item.qtyDispensed > 0;
+            {prescription.items.map((item, i) => {
+              const remaining =
+                item.qtyRemaining ?? Math.max(item.qtyPrescribed - item.qtyDispensed, 0);
+              const exhausted = remaining <= 0;
+              const selectedQty = selectedByKey[itemKey(i, item.id)] ?? 0;
+              const selected = selectedQty > 0;
+              const selectable = canDispense && !exhausted;
               return (
                 <motion.div
-                  key={i}
+                  key={itemKey(i, item.id)}
                   layout
                   className={`rounded-xl border p-3.5 transition-all ${
                     selected
                       ? "border-emerald-200/60 bg-emerald-50/40"
-                      : "border-slate-200/60 bg-white hover:border-slate-300"
+                      : exhausted
+                        ? "border-slate-200/60 bg-slate-50/70"
+                        : "border-slate-200/60 bg-white hover:border-slate-300"
                   }`}
                 >
                   <div className="flex items-start gap-3">
                     <button
-                      onClick={() => toggleItem(i)}
+                      type="button"
+                      onClick={() => toggleItem(i, item.id)}
                       className="mt-0.5 shrink-0"
-                      disabled={!canDispense}
+                      disabled={!selectable}
                       aria-label={`${selected ? "Unselect" : "Select"} ${item.itemName}`}
+                      aria-pressed={selected}
                     >
                       <motion.div
                         layout
@@ -191,7 +354,7 @@ const PrescriptionDetail = ({
                         }
                         transition={{ type: "spring", mass: 0.5, damping: 12 }}
                         className={`flex h-5 w-5 items-center justify-center rounded-md border-2 ${
-                          !canDispense ? "cursor-not-allowed opacity-40" : ""
+                          !selectable ? "cursor-not-allowed opacity-40" : ""
                         }`}
                       >
                         {selected && (
@@ -220,12 +383,20 @@ const PrescriptionDetail = ({
                         <div className="flex min-w-0 items-start gap-2">
                           <Pill
                             className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                              selected ? "text-emerald-500" : "text-sky-500"
+                              selected
+                                ? "text-emerald-500"
+                                : exhausted
+                                  ? "text-slate-400"
+                                  : "text-sky-500"
                             }`}
                           />
                           <span
                             className={`break-words text-sm font-semibold ${
-                              selected ? "text-emerald-800" : "text-slate-900"
+                              selected
+                                ? "text-emerald-800"
+                                : exhausted
+                                  ? "text-slate-500"
+                                  : "text-slate-900"
                             }`}
                           >
                             {item.itemName}
@@ -257,18 +428,71 @@ const PrescriptionDetail = ({
                         <span>
                           <span className="font-medium text-slate-600">Qty:</span>{" "}
                           {item.qtyPrescribed}
+                          {item.unitOfMeasurement ? ` ${item.unitOfMeasurement}` : ""}
                         </span>
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
                         <span className="font-mono tabular-nums text-slate-500">
                           Unit: ₦{item.unitPrice.toFixed(2)}
                         </span>
+                        {item.qtyDispensed > 0 && (
+                          <span className="font-mono tabular-nums text-emerald-600">
+                            Already dispensed: {item.qtyDispensed}
+                          </span>
+                        )}
+                        <span
+                          className={`font-mono font-semibold tabular-nums ${
+                            exhausted ? "text-slate-400" : "text-sky-700"
+                          }`}
+                        >
+                          Remaining: {remaining}
+                        </span>
                         {selected && (
                           <span className="font-mono font-semibold tabular-nums text-emerald-600">
-                            Sub: ₦{(item.qtyDispensed * item.unitPrice).toFixed(2)}
+                            Sub: ₦{(selectedQty * item.unitPrice).toFixed(2)}
                           </span>
                         )}
                       </div>
+
+                      {selected && selectable && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-medium text-slate-600">
+                            Dispense now:
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label={`Decrease quantity for ${item.itemName}`}
+                              className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                              disabled={selectedQty <= 1}
+                              onClick={() => setItemQuantity(i, item.id, selectedQty - 1)}
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <QuantityInput
+                              value={selectedQty}
+                              max={remaining}
+                              ariaLabel={`Quantity to dispense for ${item.itemName}`}
+                              onChange={(quantity) => setItemQuantity(i, item.id, quantity)}
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Increase quantity for ${item.itemName}`}
+                              className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                              disabled={selectedQty >= remaining}
+                              onClick={() => setItemQuantity(i, item.id, selectedQty + 1)}
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </div>
+                          <span className="text-[11px] text-slate-400">of {remaining} remaining</span>
+                        </div>
+                      )}
+                      {exhausted && canDispense && (
+                        <p className="mt-1.5 text-[11px] font-medium text-slate-400">
+                          Fully dispensed for this prescription.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </motion.div>
@@ -277,17 +501,18 @@ const PrescriptionDetail = ({
           </div>
         </div>
 
-        {anyDispensed && canDispense && (
+        {anySelected && canDispense && (
           <div className="space-y-2 rounded-xl border border-slate-200/60 bg-slate-50/50 p-4">
-            <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-bold">
-              <span className="text-slate-900">Total</span>
+            <div className="flex justify-between text-sm font-bold">
+              <span className="text-slate-900">Total for this dispensing</span>
               <span className="font-mono tabular-nums text-sky-700">
-                ₦
-                {activePrescription.items
-                  .reduce((s, i) => s + i.qtyDispensed * i.unitPrice, 0)
-                  .toFixed(2)}
+                ₦{selectedTotal.toFixed(2)}
               </span>
             </div>
+            <p className="text-[11px] text-slate-500">
+              Quantity shown is what will be dispensed in this event. Any unselected or reduced
+              quantities stay on the prescription as remaining.
+            </p>
           </div>
         )}
       </DetailDialogBody>
@@ -308,6 +533,16 @@ const PrescriptionDetail = ({
             <span>Payment must be completed before dispensing.</span>
           </div>
         )}
+        {isCompleted && (
+          <div className="flex items-start gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              {alreadyRecorded
+                ? "This prescription has been fully dispensed."
+                : "No dispensing record exists for this pre-log prescription."}
+            </span>
+          </div>
+        )}
         {dispenseError && (
           <div className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -317,7 +552,7 @@ const PrescriptionDetail = ({
         {canDispense && (
           <Button
             className="h-11 w-full bg-sky-600 text-sm font-bold text-white hover:bg-sky-700"
-            disabled={dispense.isPending}
+            disabled={dispense.isPending || !anySelected}
             onClick={handleDispense}
           >
             {dispense.isPending ? (
@@ -326,7 +561,7 @@ const PrescriptionDetail = ({
               </span>
             ) : (
               <span className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4" /> Dispense & Log
+                <CheckCircle2 className="h-4 w-4" /> Dispense &amp; Log
               </span>
             )}
           </Button>

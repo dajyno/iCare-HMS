@@ -35,6 +35,7 @@ const LabModule = lazy(() => import("./pages/Laboratory/LabModule"));
 const PrescriptionTerminal = lazy(() => import("./pages/Pharmacy/prescriptions/PrescriptionTerminal"));
 const InventoryMatrix = lazy(() => import("./pages/Pharmacy/inventory/InventoryMatrix"));
 const BillingAnalytics = lazy(() => import("./pages/Pharmacy/analytics/BillingAnalytics"));
+const DispensingLog = lazy(() => import("./pages/Pharmacy/dispensing-log/DispensingLog"));
 const BillingOverview = lazy(() => import("./pages/Billing/BillingOverview"));
 const InpatientOverview = lazy(() => import("./pages/Inpatient/InpatientOverview"));
 const InventoryList = lazy(() => import("./pages/Inventory/InventoryList"));
@@ -148,6 +149,7 @@ export default function App() {
                   <Route path="pharmacy/prescriptions" element={<PrescriptionTerminal />} />
                   <Route path="pharmacy/inventory" element={<InventoryMatrix />} />
                   <Route path="pharmacy/analytics" element={<BillingAnalytics />} />
+                  <Route path="pharmacy/dispensing-log" element={<DispensingLog />} />
                   <Route path="billing" element={<WithStaffProvider><BillingOverview /></WithStaffProvider>} />
                   <Route path="accounting" element={<AccountingPage />} />
                   <Route path="accounting/registries" element={<RegistriesPage />} />

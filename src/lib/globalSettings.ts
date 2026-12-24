@@ -12,6 +12,7 @@ const ALL_ROUTES = [
   "/laboratory",
   "/radiology",
   "/pharmacy/prescriptions",
+  "/pharmacy/dispensing-log",
   "/pharmacy/inventory",
   "/pharmacy/analytics",
   "/billing",
@@ -63,8 +64,8 @@ function defaultRbacMatrix(): Record<RoleKey, RolePermissions> {
       "/dashboard", "/laboratory", "/messages", "/profile"
     ),
     Pharmacist: routeAccess(
-      "/dashboard", "/pharmacy/prescriptions", "/pharmacy/inventory",
-      "/pharmacy/analytics", "/messages", "/profile"
+      "/dashboard", "/pharmacy/prescriptions", "/pharmacy/dispensing-log",
+      "/pharmacy/inventory", "/pharmacy/analytics", "/messages", "/profile"
     ),
     Radiologist: routeAccess(
       "/dashboard", "/radiology", "/messages", "/profile"
@@ -100,6 +101,22 @@ export function migrateRbacMatrix(
     if (normalized !== key) {
       if (!migrated[normalized]) migrated[normalized] = permissions;
       delete migrated[key];
+    }
+  }
+  // Saved RBAC matrices predate newer routes. Roles that already had access to
+  // the pharmacy workspace (including full-access roles) should automatically
+  // receive the Dispensing Log without needing to reset their settings.
+  for (const [key, permissions] of Object.entries(migrated)) {
+    if (
+      permissions &&
+      Array.isArray(permissions.allowedRoutes) &&
+      permissions.allowedRoutes.includes("/pharmacy/prescriptions") &&
+      !permissions.allowedRoutes.includes("/pharmacy/dispensing-log")
+    ) {
+      migrated[key] = {
+        ...permissions,
+        allowedRoutes: [...permissions.allowedRoutes, "/pharmacy/dispensing-log"],
+      };
     }
   }
   return { ...defaults, ...migrated } as Record<RoleKey, RolePermissions>;

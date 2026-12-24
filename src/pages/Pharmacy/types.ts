@@ -14,7 +14,10 @@ export interface PharmacyPrescriptionItem {
   duration: string;
   route: string;
   qtyPrescribed: number;
+  /** Cumulative quantity already dispensed across all dispensing events. */
   qtyDispensed: number;
+  /** Quantity still available to dispense. */
+  qtyRemaining: number;
   unitPrice: number;
 }
 

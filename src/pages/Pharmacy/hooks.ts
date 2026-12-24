@@ -1,8 +1,7 @@
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
-import { supabase, toCamel } from "@/src/lib/supabase";
+import { getCurrentTenantId, supabase, toCamel } from "@/src/lib/supabase";
 import { useBranch, ALL_BRANCHES, useBranchWriteGuard } from "@/src/context/BranchContext";
 import {
-  adjustBranchMedicationStock,
   getAllBranchMedicationStockMap,
   getBranchMedicationStockMap,
   upsertBranchMedicationStock,
@@ -86,9 +85,28 @@ function makeSku(med: any): string {
   return `LKDJC${prefix}${suffix}`;
 }
 
-function toPharmacyPrescription(row: any): PharmacyPrescription {
+function isMissingDispenseLogError(error: any): boolean {
+  const code = error?.code;
+  const message = String(error?.message || "");
+  return (
+    code === "42P01" ||
+    code === "PGRST205" ||
+    (/dispense_items|dispenses|dispense_prescription|get_dispensing_log/i.test(message) &&
+      /does not exist|schema cache|function/i.test(message))
+  );
+}
+
+function toPharmacyPrescription(
+  row: any,
+  dispensedByItem: Record<string, number> = {}
+): PharmacyPrescription {
   const p = row.patient ?? {};
   const inv = row.invoice ?? {};
+  const orderStatus = getOrderStatus(row.status);
+  const itemRows = row.items ?? [];
+  const hasLoggedDispensing = itemRows.some(
+    (item: any) => Number(dispensedByItem[item.id] ?? 0) > 0
+  );
   return {
     id: row.id,
     patientId: p.id ?? row.patientId ?? row.patient_id,
@@ -97,11 +115,20 @@ function toPharmacyPrescription(row: any): PharmacyPrescription {
     patientDob: p.dateOfBirth ?? p.date_of_birth ?? "",
     prescriptionDate: row.date ?? "",
     prescribedBy: (row.doctorName) ? `Dr. ${row.doctorName}` : `Doctor #${(row.doctorId ?? row.doctor_id ?? "?").slice(0, 6)}`,
-    orderStatus: getOrderStatus(row.status),
+    orderStatus,
     invoiceId: inv.id ?? undefined,
     invoiceNumber: inv.invoiceNumber ?? inv.invoice_number ?? undefined,
-    items: (row.items ?? []).map((item: any) => {
+    items: itemRows.map((item: any) => {
       const med = item.medication ?? {};
+      const qtyPrescribed = Number(item.qtyPrescribed ?? item.quantity ?? 1);
+      const qtyDispensed = Math.min(
+        qtyPrescribed,
+        Math.max(0, Number(dispensedByItem[item.id] ?? 0))
+      );
+      const qtyRemaining =
+        orderStatus === "All Completed" && !hasLoggedDispensing
+          ? 0
+          : Math.max(qtyPrescribed - qtyDispensed, 0);
       return {
         id: item.id,
         medicationId: med.id ?? item.medicationId ?? item.medication_id ?? "",
@@ -114,8 +141,9 @@ function toPharmacyPrescription(row: any): PharmacyPrescription {
         frequency: item.frequency,
         duration: item.duration,
         route: item.route ?? item.instructions ?? "Oral",
-        qtyPrescribed: item.qtyPrescribed ?? item.quantity ?? 1,
-        qtyDispensed: 0,
+        qtyPrescribed,
+        qtyDispensed,
+        qtyRemaining,
         unitPrice: med.unitPrice ?? med.unit_price ?? 0,
       };
     }),
@@ -182,6 +210,24 @@ export function usePrescriptionQueue({
         if (!itemsByRxId[pid]) itemsByRxId[pid] = [];
         itemsByRxId[pid].push(item);
       }
+
+      // Cumulative dispensed quantities per prescription line. Older
+      // databases without the dispensing-log migration still load normally.
+      const dispensedByItem: Record<string, number> = {};
+      const { data: dispensedRows, error: dispensedErr } = await (supabase as any)
+        .from("dispense_items")
+        .select("prescription_item_id, quantity")
+        .in("prescription_id", rxIds);
+      if (dispensedErr) {
+        if (!isMissingDispenseLogError(dispensedErr)) throw dispensedErr;
+      } else {
+        for (const row of (dispensedRows ?? []) as any[]) {
+          if (!row.prescription_item_id) continue;
+          dispensedByItem[row.prescription_item_id] =
+            (dispensedByItem[row.prescription_item_id] ?? 0) + Number(row.quantity ?? 0);
+        }
+      }
+
       const medIds = new Set<string>();
       for (const item of (allItems as any[] ?? [])) {
         if (item.medication_id) medIds.add(item.medication_id);
@@ -215,7 +261,7 @@ export function usePrescriptionQueue({
       }));
 
       const camel = toCamel(enriched) as any[];
-      const result = (camel ?? []).map(toPharmacyPrescription) as PharmacyPrescription[];
+      const result = (camel ?? []).map((row) => toPharmacyPrescription(row, dispensedByItem)) as PharmacyPrescription[];
       return { prescriptions: result, total: count || 0 };
     },
   });
@@ -317,30 +363,60 @@ export function useDispense() {
   return useMutation({
     mutationFn: async (prescription: PharmacyPrescription) => {
       assertBranchWritable();
-      if (prescription.orderStatus !== "Paid") {
+      if (prescription.orderStatus !== "Paid" && prescription.orderStatus !== "Partially Completed") {
         throw new Error("Prescription must be marked as Paid before dispensing");
+      }
+      if (branchStockReady && !writeBranchId) {
+        throw new Error("Select a specific branch before dispensing.");
       }
 
       const dispensedItems = prescription.items.filter((i) => i.qtyDispensed > 0);
       if (dispensedItems.length === 0) throw new Error("No items selected for dispensing");
-
       for (const item of dispensedItems) {
-        if (!item.medicationId) continue;
-        await adjustBranchMedicationStock(item.medicationId, -item.qtyDispensed, writeBranchId, branchStockReady);
+        if (!item.id) throw new Error("Prescription item reference is missing");
+        if (item.qtyDispensed > item.qtyRemaining) {
+          throw new Error(`Cannot dispense more than the remaining quantity for ${item.itemName}`);
+        }
       }
 
-      const { error: presError } = await (supabase as any)
-        .from("prescriptions")
-        .update({ status: "Dispensed" })
-        .eq("id", prescription.id);
-      if (presError) throw new Error(presError.message || "Failed to update prescription status");
+      const tenantId = getCurrentTenantId();
+      if (!tenantId) throw new Error("No active hospital context. Please sign in again.");
 
-      return { prescriptionId: prescription.id };
+      const { data, error } = await (supabase as any).rpc("dispense_prescription", {
+        p_tenant_id: tenantId,
+        p_prescription_id: prescription.id,
+        p_branch_id: branchStockReady ? writeBranchId : null,
+        p_items: dispensedItems.map((item) => ({
+          prescription_item_id: item.id,
+          quantity: item.qtyDispensed,
+        })),
+      });
+
+      if (error) {
+        if (isMissingDispenseLogError(error)) {
+          throw new Error(
+            "The Dispensing Log database migration has not been applied yet. Run supabase/migrations/20261224000001_dispensing_log.sql and try again."
+          );
+        }
+        throw new Error(error.message || "Failed to dispense prescription");
+      }
+
+      const result = toCamel(data) ?? {};
+      return {
+        prescriptionId: prescription.id,
+        dispenseId: result.dispenseId as string | undefined,
+        status: (result.status as string | undefined) ?? "Dispensed",
+      };
     },
-    onSuccess: (_data, prescription) => {
-      toast.success("Prescription dispensed successfully");
+    onSuccess: (data, prescription) => {
+      toast.success(
+        data.status === "PartiallyDispensed"
+          ? "Selected items dispensed. Remaining items can be dispensed later."
+          : "Prescription dispensed successfully"
+      );
       queryClient.invalidateQueries({ queryKey: ["pharmacy-prescriptions"] });
       queryClient.invalidateQueries({ queryKey: ["pharmacy-inventory"] });
+      queryClient.invalidateQueries({ queryKey: ["dispensing-log"] });
       logAudit("Dispensed prescription", "Prescription", prescription.id);
     },
   });
