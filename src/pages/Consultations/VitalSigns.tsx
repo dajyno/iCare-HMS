@@ -117,7 +117,7 @@ const VitalSigns = () => {
         .insert({
           patient_id: formData.patientId,
           doctor_id: session.user.id,
-          chief_complaint: "Vitals Check",
+          chief_complaint: "",
           status: "VitalsRecorded",
         })
         .select("id")
