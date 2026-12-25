@@ -420,7 +420,7 @@ const ConsultationList = () => {
                     prescriptions={sheetRx}
                     labRequests={sheetLabs}
                     radiologyRequests={sheetRad}
-                    includeSummary
+                    includeSummary={selectedConsultation.status === "Completed"}
                   />
                 </DetailDialogBody>
 

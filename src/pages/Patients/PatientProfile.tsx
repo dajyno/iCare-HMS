@@ -362,7 +362,7 @@ const PatientProfile = () => {
     mutationFn: async (payload: any) => {
       const { data: consult, error: consultError } = await supabase
         .from("consultations")
-        .insert({ patient_id: id, doctor_id: currentUser?.id, chief_complaint: "Vitals Check", status: "VitalsRecorded" })
+        .insert({ patient_id: id, doctor_id: currentUser?.id, chief_complaint: "", status: "VitalsRecorded" })
         .select()
         .single();
       if (consultError) throw consultError;
@@ -680,26 +680,17 @@ const PatientProfile = () => {
     </div>
   );
 
-  const radiologyFromLab = Array.isArray(labRequests)
-    ? labRequests.filter((lr: any) => lr.test?.category === "Radiology")
-    : [];
-
-  const radiologyFromRad = Array.isArray(radiologyRequestsData)
+  const radiologyRequests = Array.isArray(radiologyRequestsData)
     ? radiologyRequestsData.map((rr: any) => ({
         id: rr.id,
         status: rr.status,
         createdAt: rr.createdAt,
         test: rr.exam ? { name: rr.exam.name, category: rr.exam.category?.name } : null,
         results: rr.result ? { resultValue: rr.result.findings, unit: "", interpretation: rr.result.conclusion } : null,
-        _source: "radiology_requests",
       }))
     : [];
 
-  const radiologyRequests = [...radiologyFromRad, ...radiologyFromLab];
-
-  const regularLabs = Array.isArray(labRequests)
-    ? labRequests.filter((lr: any) => lr.test?.category !== "Radiology")
-    : [];
+  const regularLabs = Array.isArray(labRequests) ? labRequests : [];
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500 max-w-5xl mx-auto">
@@ -998,9 +989,7 @@ const PatientProfile = () => {
                 <CardContent className="p-4">
                   <div className="flex items-start justify-between">
                     <div>
-                      <div className="flex items-center gap-2"><Bone className="w-4 h-4 text-indigo-500" /><span className="font-bold text-slate-900">{lr.test?.name || "Unknown"}</span>
-                        {lr._source === "radiology_requests" && <span className="text-[10px] text-slate-400 font-normal">(Radiology)</span>}
-                      </div>
+                      <div className="flex items-center gap-2"><Bone className="w-4 h-4 text-indigo-500" /><span className="font-bold text-slate-900">{lr.test?.name || "Unknown"}</span></div>
                       <Badge variant="outline" className="mt-2 text-[10px]">{lr.status}</Badge>
                     </div>
                     <span className="text-xs text-slate-400">{lr.createdAt ? new Date(lr.createdAt).toLocaleDateString() : ""}</span>

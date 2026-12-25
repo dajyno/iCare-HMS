@@ -10,10 +10,11 @@ import { computeTotalWithVat } from "../Billing/billingTypes";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
+import { format, isValid, parseISO } from "date-fns";
 import {
   ClipboardList, Pill, Save, Trash2, Plus, ArrowLeft, Loader2,
   Thermometer, Activity, HeartPulse, Droplets, Scale, AlertCircle,
-  FlaskConical, Bone,
+  FlaskConical, Bone, Calendar, ChevronRight, Droplet, AlertTriangle,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -26,8 +27,9 @@ import { TimePicker } from "@/components/ui/time-picker";
 import SearchableSelect from "@/components/ui/searchable-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
+import OrderResultDialog, { type SavedOrderTarget } from "./OrderResultDialog";
 
-const PATIENT_OPTION_COLUMNS = "id, patient_id, first_name, last_name";
+const PATIENT_OPTION_COLUMNS = "id, patient_id, first_name, last_name, date_of_birth, blood_group, allergies";
 const MEDICATION_OPTION_COLUMNS = "id, name, strength, unit_price";
 const LAB_TEST_OPTION_COLUMNS = "id, name, price, category";
 const RADIOLOGY_EXAM_OPTION_COLUMNS = "id, name, price, category:radiology_categories(name)";
@@ -52,8 +54,8 @@ const PRESCRIPTION_WITH_ITEMS_COLUMNS = [
   "date",
   "items:prescription_items(id, dosage, frequency, duration, instructions, quantity, medication:medications(name, strength))",
 ].join(", ");
-const LAB_REQUEST_WITH_TEST_COLUMNS = "id, consultation_id, patient_id, status, payment_status, invoice_id, created_at, test:lab_tests(name, category, price)";
-const RADIOLOGY_REQUEST_WITH_EXAM_COLUMNS = "id, consultation_id, patient_id, status, payment_status, invoice_id, created_at, exam:radiology_exams(name, price, category:radiology_categories(name))";
+const LAB_REQUEST_WITH_TEST_COLUMNS = "id, consultation_id, patient_id, test_id, status, payment_status, invoice_id, created_at, test:lab_tests(name, category, price)";
+const RADIOLOGY_REQUEST_WITH_EXAM_COLUMNS = "id, consultation_id, patient_id, exam_id, status, payment_status, invoice_id, created_at, exam:radiology_exams(name, price, category:radiology_categories(name))";
 
 const consultationSchema = z.object({
   patientId: z.string().optional(),
@@ -66,7 +68,7 @@ const consultationSchema = z.object({
   followUpDate: z.string().optional(),
   followUpTime: z.string().optional(),
   prescriptions: z.array(z.object({
-    medicationId: z.string(),
+    medicationId: z.string().min(1, "Please select a medication for each prescription row."),
     medicationName: z.string().optional(),
     dosage: z.string(),
     frequency: z.string(),
@@ -76,12 +78,54 @@ const consultationSchema = z.object({
     quantity: z.number().optional(),
   })).optional(),
   labRequests: z.array(z.object({
-    testId: z.string(),
+    testId: z.string().min(1, "Please select a test for each laboratory request."),
   })).optional(),
   radiologyRequests: z.array(z.object({
-    examId: z.string(),
+    examId: z.string().min(1, "Please select an exam for each radiology request."),
   })).optional(),
 });
+
+function parsePatientDob(dob?: string | null): Date | null {
+  if (!dob) return null;
+  const parsed = parseISO(dob);
+  if (isValid(parsed)) return parsed;
+  const fallback = new Date(dob);
+  return isValid(fallback) ? fallback : null;
+}
+
+function computeAge(dob?: string | null): number | null {
+  const birth = parsePatientDob(dob);
+  if (!birth) return null;
+  const now = new Date();
+  let age = now.getFullYear() - birth.getFullYear();
+  const monthDiff = now.getMonth() - birth.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < birth.getDate())) age--;
+  return age >= 0 ? age : null;
+}
+
+function formatPatientDob(dob?: string | null): string {
+  const birth = parsePatientDob(dob);
+  return birth ? format(birth, "MMM d, yyyy") : "—";
+}
+
+function firstFormErrorMessage(fieldErrors: any): string | null {
+  if (!fieldErrors) return null;
+  if (typeof fieldErrors.message === "string" && fieldErrors.message) return fieldErrors.message;
+  if (Array.isArray(fieldErrors)) {
+    for (const item of fieldErrors) {
+      const message = firstFormErrorMessage(item);
+      if (message) return message;
+    }
+    return null;
+  }
+  if (typeof fieldErrors === "object") {
+    for (const key of Object.keys(fieldErrors)) {
+      const message = firstFormErrorMessage(fieldErrors[key]);
+      if (message) return message;
+    }
+  }
+  return null;
+}
 
 const ConsultationWorkspace = () => {
   const { patientId, hospital_slug } = useParams();
@@ -96,6 +140,8 @@ const ConsultationWorkspace = () => {
   const [savedPrescriptions, setSavedPrescriptions] = useState<any[]>([]);
   const [savedLabs, setSavedLabs] = useState<any[]>([]);
   const [savedRadiology, setSavedRadiology] = useState<any[]>([]);
+  const [selectedOrder, setSelectedOrder] = useState<SavedOrderTarget | null>(null);
+  const [showPatientSelector, setShowPatientSelector] = useState(false);
 
   const form = useForm({
     resolver: zodResolver(consultationSchema),
@@ -115,7 +161,7 @@ const ConsultationWorkspace = () => {
   const { fields: radFields, append: appendRad, remove: removeRad, replace: replaceRads } = useFieldArray({ control, name: "radiologyRequests" as any });
 
   const { data: patients, isLoading: patientsLoading } = useQuery({
-    queryKey: ["patients"],
+    queryKey: ["patients", "consultation-workspace"],
     queryFn: async () => {
       const { data, error } = await supabase.from("patients").select(PATIENT_OPTION_COLUMNS).order("registration_date", { ascending: false }).limit(1000);
       if (error) throw error;
@@ -152,19 +198,24 @@ const ConsultationWorkspace = () => {
     },
   });
 
+  const activePatient =
+    selectedPatient ||
+    (patientId && Array.isArray(patients)
+      ? (patients as any[]).find((p: any) => p.id === patientId) || null
+      : null);
+  const lookupId = activePatient?.id || patientId;
+
   const { data: patientVitals } = useQuery({
-    queryKey: ["patient-vitals-display", patientId],
+    queryKey: ["patient-vitals-display", lookupId],
     queryFn: async () => {
-      const { data, error } = await supabase.from("consultations").select("id, vital_signs(*)").eq("patient_id", patientId).not("vital_signs", "is", null).order("created_at", { ascending: false }).limit(1);
+      const { data, error } = await supabase.from("consultations").select("id, vital_signs(*)").eq("patient_id", lookupId).not("vital_signs", "is", null).order("created_at", { ascending: false }).limit(1);
       if (error) throw error;
       if (!data || data.length === 0) return null;
       const c = toCamel(data[0]);
       return c.vitalSigns ? { ...c.vitalSigns, consultationId: c.id } : null;
     },
-    enabled: !!patientId,
+    enabled: !!lookupId,
   });
-
-  const lookupId = selectedPatient?.id || patientId;
 
   const { data: existingConsultation, isLoading: existingLoading } = useQuery({
     queryKey: ["existing-consultation", lookupId],
@@ -236,7 +287,12 @@ const ConsultationWorkspace = () => {
       const cId = existingConsultation.id;
       setConsultationId(cId);
       consultationIdRef.current = cId;
-      setValue("chiefComplaint", existingConsultation.chiefComplaint || "Consultation");
+      setValue(
+        "chiefComplaint",
+        existingConsultation.chiefComplaint === "Vitals Check"
+          ? ""
+          : existingConsultation.chiefComplaint || ""
+      );
       setValue("symptoms", existingConsultation.symptoms || "");
       setValue("diagnosis", existingConsultation.diagnosis || "");
       setValue("clinicalNotes", existingConsultation.clinicalNotes || "");
@@ -252,18 +308,16 @@ const ConsultationWorkspace = () => {
   }, [existingConsultation]);
 
   useEffect(() => {
-    if (existingPrescriptions?.length > 0) {
-      setSavedPrescriptions(existingPrescriptions);
-    }
-    if (existingLabRequests?.length > 0) {
-      replaceLabs(existingLabRequests.map((lr: any) => ({ testId: lr.testId })));
-      setSavedLabs(existingLabRequests);
-    }
-    if (existingRadiologyRequests?.length > 0) {
-      replaceRads(existingRadiologyRequests.map((rr: any) => ({ examId: rr.examId })));
-      setSavedRadiology(existingRadiologyRequests);
-    }
-  }, [existingPrescriptions, existingLabRequests, existingRadiologyRequests]);
+    setSavedPrescriptions(existingPrescriptions || []);
+  }, [existingPrescriptions]);
+
+  useEffect(() => {
+    setSavedLabs(existingLabRequests || []);
+  }, [existingLabRequests]);
+
+  useEffect(() => {
+    setSavedRadiology(existingRadiologyRequests || []);
+  }, [existingRadiologyRequests]);
 
   const clearFeedback = () => { setError(null); };
 
@@ -279,7 +333,7 @@ const ConsultationWorkspace = () => {
       patient_id: pId,
       doctor_id: user?.id,
       status: "InProgress",
-      chief_complaint: watch("chiefComplaint") || "New consultation",
+      chief_complaint: watch("chiefComplaint") || "",
     }).select("id").single();
     if (error) throw error;
     consultationIdRef.current = data.id;
@@ -296,7 +350,7 @@ const ConsultationWorkspace = () => {
       if (!pId) throw new Error("No patient selected");
       const cId = await ensureConsultation(pId);
       const { error } = await supabase.from("consultations").update({
-        chief_complaint: formData.chiefComplaint,
+        chief_complaint: formData.chiefComplaint || "",
         symptoms: formData.symptoms || null,
         diagnosis: formData.diagnosis || null,
         clinical_notes: formData.clinicalNotes || null,
@@ -469,7 +523,7 @@ const ConsultationWorkspace = () => {
 
       if (cId) {
         const { error } = await supabase.from("consultations").update({
-          chief_complaint: formData.chiefComplaint,
+          chief_complaint: formData.chiefComplaint || "",
           symptoms: formData.symptoms || null,
           diagnosis: formData.diagnosis || null,
           clinical_notes: formData.clinicalNotes || null,
@@ -482,7 +536,7 @@ const ConsultationWorkspace = () => {
       } else {
         const { data, error } = await supabase.from("consultations").insert({
           patient_id: pId, doctor_id: user?.id,
-          chief_complaint: formData.chiefComplaint,
+          chief_complaint: formData.chiefComplaint || "",
           symptoms: formData.symptoms || null,
           diagnosis: formData.diagnosis || null,
           clinical_notes: formData.clinicalNotes || null,
@@ -626,8 +680,12 @@ const ConsultationWorkspace = () => {
 
   const onFormError = (formErrors: any) => {
     const first = Object.entries(formErrors)[0];
-    if (first) setError(`Form error: ${first[0]} — ${(first[1] as any)?.message || "invalid"}`);
-    else setError("Please fix the form errors before submitting.");
+    const detail = firstFormErrorMessage(formErrors);
+    const message =
+      detail ||
+      (first ? `${first[0]} is invalid.` : "Please fix the form errors before submitting.");
+    setError(message);
+    toast.error(message);
   };
 
   const handleSaveFollowUp = () => {
@@ -667,6 +725,14 @@ const ConsultationWorkspace = () => {
     );
   };
 
+  const patientFullName = activePatient
+    ? `${activePatient.firstName || ""} ${activePatient.lastName || ""}`.trim() || "Unnamed patient"
+    : "—";
+  const patientAge = computeAge(activePatient?.dateOfBirth);
+  const patientAllergies =
+    typeof activePatient?.allergies === "string" ? activePatient.allergies.trim() : "";
+  const showPatientSelectorCard = !patientId && (!activePatient || showPatientSelector);
+
   if (patientsLoading || existingLoading) {
     return (
       <div className="space-y-6 animate-in fade-in duration-500 max-w-5xl mx-auto pb-20">
@@ -687,47 +753,137 @@ const ConsultationWorkspace = () => {
   }
 
   return (
-    <form onSubmit={handleSubmit(onComplete, onFormError)} className="space-y-8 animate-in fade-in duration-500 max-w-5xl mx-auto pb-20">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <Button type="button" variant="ghost" size="icon" onClick={() => navigate(`/${hospital_slug}/consultations`)} className="h-9 w-9">
-            <ArrowLeft className="w-5 h-5" />
-          </Button>
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-900">Clinical Workspace</h1>
-            <p className="text-slate-500 mt-1">
-              {patientId ? "Continue patient encounter" : "Start a new patient encounter"}
-            </p>
+    <>
+      <form onSubmit={handleSubmit(onComplete, onFormError)} className="space-y-8 animate-in fade-in duration-500 max-w-5xl mx-auto pb-20">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <Button type="button" variant="ghost" size="icon" onClick={() => navigate(`/${hospital_slug}/consultations`)} className="h-9 w-9">
+              <ArrowLeft className="w-5 h-5" />
+            </Button>
+            <div>
+              <h1 className="text-3xl font-bold tracking-tight text-slate-900">Clinical Workspace</h1>
+              <p className="text-slate-500 mt-1">
+                {patientId ? "Continue patient encounter" : "Start a new patient encounter"}
+              </p>
+            </div>
           </div>
         </div>
-      </div>
 
-      <Card className="border-none shadow-sm ring-1 ring-slate-200">
-        <CardHeader>
-          <CardTitle>Encounter Details</CardTitle>
-          <CardDescription>Select a patient</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-6 md:grid-cols-2">
-          <div className="space-y-2 md:col-span-2">
-            <Label>Patient</Label>
-            <SearchableSelect
-              value={selectedPatient?.id || ""}
-              onValueChange={(val) => {
-                const p = Array.isArray(patients) ? patients.find((p: any) => p.id === val) : null;
-                setSelectedPatient(p);
-                setValue("patientId", val as any);
-                setConsultationId(null);
-                consultationIdRef.current = null;
-                clearFeedback();
-              }}
-              placeholder="Search or select patient..."
-              options={(Array.isArray(patients) ? patients : []).map((p: any) => ({ value: p.id, label: `${p.firstName} ${p.lastName} (${p.patientId})` }))}
-            />
+        {error && (
+          <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{error}</span>
           </div>
-        </CardContent>
-      </Card>
+        )}
 
-      {selectedPatient && (
+        {showPatientSelectorCard ? (
+          <Card className="border-none shadow-sm ring-1 ring-slate-200">
+            <CardHeader className="flex flex-row items-start justify-between gap-4">
+              <div>
+                <CardTitle>Encounter Details</CardTitle>
+                <CardDescription>Select a patient</CardDescription>
+              </div>
+              {selectedPatient && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowPatientSelector(false)}>
+                  Cancel
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent className="grid gap-6 md:grid-cols-2">
+              <div className="space-y-2 md:col-span-2">
+                <Label>Patient</Label>
+                <SearchableSelect
+                  value={selectedPatient?.id || ""}
+                  onValueChange={(val) => {
+                    const p = Array.isArray(patients) ? patients.find((p: any) => p.id === val) : null;
+                    setSelectedPatient(p);
+                    setShowPatientSelector(false);
+                    reset({
+                      patientId: val,
+                      prescriptions: [],
+                      labRequests: [],
+                      radiologyRequests: [],
+                    });
+                    setConsultationId(null);
+                    consultationIdRef.current = null;
+                    setSavedPrescriptions([]);
+                    setSavedLabs([]);
+                    setSavedRadiology([]);
+                    setSelectedOrder(null);
+                    clearFeedback();
+                  }}
+                  placeholder="Search or select patient..."
+                  options={(Array.isArray(patients) ? patients : []).map((p: any) => ({ value: p.id, label: `${p.firstName} ${p.lastName} (${p.patientId})` }))}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        ) : activePatient ? (
+          <Card className="border-none shadow-sm ring-1 ring-slate-200">
+            <CardHeader className="flex flex-row items-start justify-between gap-4">
+              <div>
+                <CardTitle>Patient Details</CardTitle>
+                <CardDescription>Verify patient identity before continuing the encounter</CardDescription>
+              </div>
+              {!patientId && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowPatientSelector(true)}>
+                  Change Patient
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-3">
+                <div className="col-span-2 sm:col-span-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Patient Name</p>
+                  <p className="mt-1 text-lg font-semibold text-slate-900">{patientFullName}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Folder Number</p>
+                  <p className="mt-1 break-words text-sm font-medium text-slate-800">{activePatient.patientId || "—"}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Date of Birth</p>
+                  <p className="mt-1 flex items-center gap-1.5 text-sm font-medium text-slate-800">
+                    <Calendar className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    {formatPatientDob(activePatient.dateOfBirth)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Age</p>
+                  <p className="mt-1 text-sm font-medium text-slate-800">
+                    {patientAge != null ? `${patientAge} year${patientAge === 1 ? "" : "s"}` : "—"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Blood Type</p>
+                  <p className="mt-1 flex items-center gap-1.5 text-sm font-medium text-slate-800">
+                    <Droplet className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                    {activePatient.bloodGroup || "—"}
+                  </p>
+                </div>
+                <div className="col-span-2 sm:col-span-2">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Allergies</p>
+                  {patientAllergies ? (
+                    <p className="mt-1 inline-flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-sm font-medium text-amber-800">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span className="break-words">{patientAllergies}</span>
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-sm font-medium text-slate-500">None recorded</p>
+                  )}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card className="border-none shadow-sm ring-1 ring-slate-200">
+            <CardContent className="p-6 text-sm text-slate-500">
+              Patient details could not be loaded. Please return to consultations and try again.
+            </CardContent>
+          </Card>
+        )}
+
+        {activePatient && !showPatientSelectorCard && (
         <div className="space-y-8">
           {patientVitals && (
             <Card className="border-none shadow-sm ring-1 ring-slate-200 bg-gradient-to-r from-blue-50/30 to-transparent">
@@ -984,6 +1140,7 @@ const ConsultationWorkspace = () => {
                 <Card className="border-none shadow-sm ring-1 ring-slate-200 bg-slate-50/50">
                   <CardHeader className="pb-2">
                     <CardTitle className="text-sm text-slate-500">Previously Saved Orders</CardTitle>
+                    <CardDescription className="text-xs">Click any item to view its results or details</CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4 pt-0">
                     {savedPrescriptions.length > 0 && (
@@ -991,18 +1148,33 @@ const ConsultationWorkspace = () => {
                         <p className="text-[10px] font-bold uppercase text-slate-400 mb-2 flex items-center gap-1"><Pill className="w-3 h-3" /> Saved Prescriptions</p>
                         <div className="space-y-2">
                           {savedPrescriptions.map((rx: any) => (
-                            <div key={rx.id} className="bg-white rounded-lg p-3 text-sm">
-                              {(rx.items || []).map((item: any, i: number) => (
-                                <div key={i} className="flex items-center justify-between">
-                                  <span className="font-medium text-slate-900">
-                                    {item.medication?.name || "Unknown"}
-                                    {item.medication?.strength && <span className="text-slate-500 font-normal"> {item.medication.strength}</span>}
-                                  </span>
-                                  <span className="text-xs text-slate-500">{item.dosage} · {item.frequency} · {item.duration} · Qty: {item.quantity}</span>
+                            <button
+                              key={rx.id}
+                              type="button"
+                              onClick={() => setSelectedOrder({ kind: "prescription", id: rx.id })}
+                              aria-label={`View prescription details (${rx.status || "Pending"})`}
+                              className="group w-full rounded-lg bg-white p-3 text-left text-sm ring-1 ring-transparent transition-colors hover:bg-blue-50/40 hover:ring-blue-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  {(rx.items || []).length > 0 ? (
+                                    (rx.items || []).map((item: any, i: number) => (
+                                      <div key={i} className="flex flex-wrap items-center justify-between gap-x-2">
+                                        <span className="font-medium text-slate-900">
+                                          {item.medication?.name || "Unknown"}
+                                          {item.medication?.strength && <span className="text-slate-500 font-normal"> {item.medication.strength}</span>}
+                                        </span>
+                                        <span className="text-xs text-slate-500">{item.dosage} · {item.frequency} · {item.duration} · Qty: {item.quantity}</span>
+                                      </div>
+                                    ))
+                                  ) : (
+                                    <span className="text-xs text-slate-500">No medications recorded</span>
+                                  )}
+                                  <span className={`mt-1 inline-block text-[10px] font-medium ${rx.status === "Unpaid" ? "text-amber-600" : rx.status === "Paid" ? "text-emerald-600" : "text-slate-400"}`}>{rx.status || "Pending"}</span>
                                 </div>
-                              ))}
-                              <span className={`text-[10px] font-medium ${rx.status === "Unpaid" ? "text-amber-600" : rx.status === "Paid" ? "text-emerald-600" : "text-slate-400"}`}>{rx.status || "Pending"}</span>
-                            </div>
+                                <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-500" />
+                              </div>
+                            </button>
                           ))}
                         </div>
                       </div>
@@ -1010,11 +1182,21 @@ const ConsultationWorkspace = () => {
                     {savedLabs.length > 0 && (
                       <div>
                         <p className="text-[10px] font-bold uppercase text-slate-400 mb-2 flex items-center gap-1"><FlaskConical className="w-3 h-3" /> Saved Lab Requests</p>
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="space-y-2">
                           {savedLabs.map((lr: any) => (
-                            <span key={lr.id} className="text-[11px] bg-white text-purple-700 px-2 py-0.5 rounded-full border border-purple-100">
-                              {lr.test?.name || "Unknown test"} · {lr.status || "Requested"}
-                            </span>
+                            <button
+                              key={lr.id}
+                              type="button"
+                              onClick={() => setSelectedOrder({ kind: "lab", id: lr.id })}
+                              title={`View ${lr.test?.name || "lab test"} result`}
+                              className="group flex w-full items-center justify-between gap-3 rounded-lg border border-purple-100 bg-white px-3 py-2.5 text-left text-sm text-purple-700 ring-1 ring-transparent transition-colors hover:border-purple-300 hover:bg-purple-50/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+                            >
+                              <span className="min-w-0 break-words font-medium">{lr.test?.name || "Unknown test"}</span>
+                              <span className="flex shrink-0 items-center gap-2">
+                                <span className="text-[11px] font-medium text-purple-600">{lr.status || "Requested"}</span>
+                                <ChevronRight className="h-4 w-4 text-purple-400 transition-transform group-hover:translate-x-0.5" />
+                              </span>
+                            </button>
                           ))}
                         </div>
                       </div>
@@ -1022,11 +1204,21 @@ const ConsultationWorkspace = () => {
                     {savedRadiology.length > 0 && (
                       <div>
                         <p className="text-[10px] font-bold uppercase text-slate-400 mb-2 flex items-center gap-1"><Bone className="w-3 h-3" /> Saved Radiology Requests</p>
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="space-y-2">
                           {savedRadiology.map((rr: any) => (
-                            <span key={rr.id} className="text-[11px] bg-white text-orange-700 px-2 py-0.5 rounded-full border border-orange-100">
-                              {rr.exam?.name || "Unknown exam"} · {rr.status || "Requested"}
-                            </span>
+                            <button
+                              key={rr.id}
+                              type="button"
+                              onClick={() => setSelectedOrder({ kind: "radiology", id: rr.id })}
+                              title={`View ${rr.exam?.name || "radiology exam"} report`}
+                              className="group flex w-full items-center justify-between gap-3 rounded-lg border border-orange-100 bg-white px-3 py-2.5 text-left text-sm text-orange-700 ring-1 ring-transparent transition-colors hover:border-orange-300 hover:bg-orange-50/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                            >
+                              <span className="min-w-0 break-words font-medium">{rr.exam?.name || "Unknown exam"}</span>
+                              <span className="flex shrink-0 items-center gap-2">
+                                <span className="text-[11px] font-medium text-orange-600">{rr.status || "Requested"}</span>
+                                <ChevronRight className="h-4 w-4 text-orange-400 transition-transform group-hover:translate-x-0.5" />
+                              </span>
+                            </button>
                           ))}
                         </div>
                       </div>
@@ -1047,7 +1239,9 @@ const ConsultationWorkspace = () => {
           </div>
         </div>
       )}
-    </form>
+      </form>
+      <OrderResultDialog target={selectedOrder} onClose={() => setSelectedOrder(null)} />
+    </>
   );
 };
 
