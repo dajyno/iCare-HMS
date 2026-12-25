@@ -36,6 +36,10 @@ function lineItemCategory(code: string): string {
   return "General";
 }
 
+function roundCurrency(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
 export function useInvoices() {
   return useQuery<InvoiceSummary[]>({
     queryKey: ["invoices"],
@@ -330,12 +334,18 @@ export function useUpdateInvoiceStatus() {
       await queryClient.cancelQueries({ queryKey: ["invoices"] });
       const previousInvoices = queryClient.getQueryData<InvoiceSummary[]>(["invoices"]);
 
+      // Optimistic UI only: the persisted totals are always recomputed from
+      // the database row inside mutationFn.
       const currentInvoice = previousInvoices?.find((inv) => inv.id === id);
       if (currentInvoice) {
-        const currentPaid = currentInvoice.amountPaid || 0;
-        const newAmountPaid = currentPaid + amountPaid;
-        const newBalance = Math.max(0, currentInvoice.balance - amountPaid);
-        const status = newBalance <= 0 ? "Paid" : amountPaid > 0 ? "PartiallyPaid" : currentInvoice.status;
+        const currentPaid = Number(currentInvoice.amountPaid || 0);
+        const paymentAmount = Number.isFinite(amountPaid) ? amountPaid : 0;
+        const newAmountPaid = roundCurrency(currentPaid + paymentAmount);
+        const newBalance = roundCurrency(
+          Math.max(0, Number(currentInvoice.balance || 0) - paymentAmount)
+        );
+        const status =
+          newBalance <= 0 ? "Paid" : paymentAmount > 0 ? "PartiallyPaid" : currentInvoice.status;
 
         queryClient.setQueryData<InvoiceSummary[]>(["invoices"], (old) =>
           old?.map((inv) =>
@@ -359,20 +369,52 @@ export function useUpdateInvoiceStatus() {
       paymentMethod: "Cash" | "Card" | "Bank Transfer" | "Insurance Split";
       bankAccountId?: string | null;
     }) => {
-      const cache = queryClient.getQueryData<InvoiceSummary[]>(["invoices"]);
-      const currentInvoice = cache?.find((inv) => inv.id === id);
-      if (!currentInvoice) throw new Error("Invoice not found");
+      if (!Number.isFinite(amountPaid) || amountPaid <= 0) {
+        throw new Error("Payment amount must be greater than zero.");
+      }
+      const paymentAmount = roundCurrency(amountPaid);
+      if (paymentAmount <= 0) {
+        throw new Error("Payment amount must be greater than zero.");
+      }
 
-      const currentPaid = currentInvoice.amountPaid || 0;
-      const newAmountPaid = currentPaid + amountPaid;
-      const newBalance = Math.max(0, currentInvoice.balance - amountPaid);
+      // Never compute the new total from the query cache: onMutate has already
+      // applied the payment optimistically, so reading it here double-counts the
+      // payment. Read the authoritative row from the database instead.
+      const { data: freshInvoice, error: fetchError } = await (supabase as any)
+        .from("invoices")
+        .select(INVOICE_LIST_COLUMNS)
+        .eq("id", id)
+        .single();
+      if (fetchError || !freshInvoice) {
+        throw new Error(fetchError?.message || "Invoice not found");
+      }
 
+      const serverInvoice = toCamel(freshInvoice) as InvoiceSummary;
+      if (serverInvoice.status === "Paid") {
+        throw new Error("This invoice is already paid.");
+      }
+
+      const dbPaid = Number(serverInvoice.amountPaid || 0);
+      const dbTotal = Number(serverInvoice.totalAmount || 0);
+      const dbBalance = Number(serverInvoice.balance ?? Math.max(0, dbTotal - dbPaid));
+      const remainingBalance = roundCurrency(
+        Math.max(0, Math.min(dbBalance, dbTotal - dbPaid))
+      );
+
+      if (paymentAmount > remainingBalance + 0.000001) {
+        throw new Error(
+          `Payment exceeds the remaining balance of ₦${remainingBalance.toFixed(2)}.`
+        );
+      }
+
+      const newAmountPaid = roundCurrency(dbPaid + paymentAmount);
+      const newBalance = roundCurrency(Math.max(0, dbTotal - newAmountPaid));
       const status =
         newBalance <= 0
           ? "Paid"
-          : amountPaid > 0
+          : paymentAmount > 0
             ? "PartiallyPaid"
-            : currentInvoice.status;
+            : serverInvoice.status;
 
       const paidAt = status === "Paid" ? new Date().toISOString() : null;
 
@@ -384,29 +426,37 @@ export function useUpdateInvoiceStatus() {
       };
       if (paidAt) updatePayload.paid_at = paidAt;
 
-      const { error } = await (supabase as any)
+      // Optimistic concurrency guard: if another payment changed this invoice
+      // after we read it, update nothing and ask the user to retry.
+      const { data: updatedRows, error } = await (supabase as any)
         .from("invoices")
         .update(updatePayload)
-        .eq("id", id);
+        .eq("id", id)
+        .eq("amount_paid", dbPaid)
+        .eq("balance", dbBalance)
+        .select("id");
       if (error) throw error;
-
-      if (amountPaid > 0) {
-        const patientName = currentInvoice.patient
-          ? `${currentInvoice.patient.firstName} ${currentInvoice.patient.lastName}`
-          : undefined;
-        await createIncomeFromPayment({
-          amount: amountPaid,
-          category: currentInvoice.sourceType,
-          bankAccountId: bankAccountId ?? null,
-          paymentMethod,
-          patientId: currentInvoice.patientId,
-          patientName,
-          invoiceNumber: currentInvoice.invoiceNumber,
-        });
+      if (!updatedRows || updatedRows.length === 0) {
+        throw new Error(
+          "This invoice was updated by another payment. Refresh the page and try again."
+        );
       }
 
+      const patientName = serverInvoice.patient
+        ? `${serverInvoice.patient.firstName} ${serverInvoice.patient.lastName}`
+        : undefined;
+      await createIncomeFromPayment({
+        amount: paymentAmount,
+        category: serverInvoice.sourceType,
+        bankAccountId: bankAccountId ?? null,
+        paymentMethod,
+        patientId: serverInvoice.patientId,
+        patientName,
+        invoiceNumber: serverInvoice.invoiceNumber,
+      });
+
       if (status === "Paid") {
-        await processPaymentSideEffects(currentInvoice, queryClient);
+        await processPaymentSideEffects(serverInvoice, queryClient);
       }
 
       return {
@@ -415,14 +465,22 @@ export function useUpdateInvoiceStatus() {
         balance: newBalance,
         status,
         paymentMethod,
-        patientId: currentInvoice.patientId,
+        paidAt,
+        patientId: serverInvoice.patientId,
       };
     },
-    onSuccess: (updatedInvoice: { id: string; amountPaid: number; balance: number; status: InvoiceSummary["status"]; paymentMethod: string; patientId?: string }) => {
+    onSuccess: (updatedInvoice: { id: string; amountPaid: number; balance: number; status: InvoiceSummary["status"]; paymentMethod: string; paidAt: string | null; patientId?: string }) => {
       queryClient.setQueryData<InvoiceSummary[]>(["invoices"], (old) =>
         old?.map((inv) =>
           inv.id === updatedInvoice.id
-            ? { ...inv, amountPaid: updatedInvoice.amountPaid, balance: updatedInvoice.balance, status: updatedInvoice.status, paymentMethod: updatedInvoice.paymentMethod as any }
+            ? {
+                ...inv,
+                amountPaid: updatedInvoice.amountPaid,
+                balance: updatedInvoice.balance,
+                status: updatedInvoice.status,
+                paymentMethod: updatedInvoice.paymentMethod as any,
+                paidAt: updatedInvoice.paidAt ?? inv.paidAt,
+              }
             : inv
         )
       );
@@ -431,11 +489,11 @@ export function useUpdateInvoiceStatus() {
       }
       toast.success("Invoice payment updated successfully");
     },
-    onError: (_err, _vars, context) => {
+    onError: (err: any, _vars, context) => {
       if (context?.previousInvoices) {
         queryClient.setQueryData(["invoices"], context.previousInvoices);
       }
-      toast.error("Failed to update invoice payment");
+      toast.error(err?.message || "Failed to update invoice payment");
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
