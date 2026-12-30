@@ -525,7 +525,7 @@ const InpatientSettings = ({
                         >
                           <div className="flex items-center gap-3 w-32">
                             <Bed className="w-3.5 h-3.5 text-slate-400" />
-                            <span className="text-sm font-mono font-medium text-slate-800">
+                            <span className="text-sm font-medium text-slate-800">
                               {bed.bedCode}
                             </span>
                           </div>

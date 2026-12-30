@@ -88,7 +88,14 @@ const PrescriptionTerminal = () => {
       columnHelper.accessor("patientName", {
         header: "Patient Name",
         cell: (info) => (
-          <span className="text-sm font-medium text-slate-900">{info.getValue()}</span>
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className="text-sm font-medium text-slate-900">{info.getValue()}</span>
+            {info.row.original.raw.admissionId && (
+              <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-rose-700">
+                Inpatient
+              </span>
+            )}
+          </span>
         ),
       }),
       columnHelper.accessor("patientCode", {

@@ -31,15 +31,22 @@ import StatusBadge from "./StatusBadge";
 
 const PaymentBadge = ({ status }: { status: string }) => {
   const isPaid = status === "Paid";
+  const isDeferred = status === "Billed at Discharge";
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase ${
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase ${
         isPaid
-          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-          : "bg-amber-50 text-amber-700 border border-amber-200"
+          ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
+          : isDeferred
+            ? "border border-sky-200 bg-sky-50 text-sky-700"
+            : "border border-amber-200 bg-amber-50 text-amber-700"
       }`}
     >
-      <span className={`w-1.5 h-1.5 rounded-full ${isPaid ? "bg-emerald-500" : "bg-amber-500"}`} />
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${
+          isPaid ? "bg-emerald-500" : isDeferred ? "bg-sky-500" : "bg-amber-500"
+        }`}
+      />
       {status}
     </span>
   );
@@ -57,6 +64,7 @@ interface LabOrder {
   status: string;
   dbStatus: string;
   paymentStatus: string;
+  isInpatient?: boolean;
   raw: any;
   isBatch?: boolean;
 }
@@ -109,9 +117,16 @@ const LabOrderTable = ({
       columnHelper.accessor("testName", {
         header: "Test Type",
         cell: (info) => (
-          <span className="block max-w-[220px] truncate text-sm font-medium text-slate-800">
-            {info.getValue()}
-          </span>
+          <div className="flex max-w-[240px] flex-wrap items-center gap-1.5">
+            <span className="max-w-[220px] truncate text-sm font-medium text-slate-800">
+              {info.getValue()}
+            </span>
+            {info.row.original.isInpatient && (
+              <span className="rounded-full border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-violet-700">
+                Inpatient
+              </span>
+            )}
+          </div>
         ),
       }),
       columnHelper.accessor("requestedAt", {

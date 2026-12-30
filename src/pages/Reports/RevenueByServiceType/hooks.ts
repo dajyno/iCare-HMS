@@ -32,12 +32,29 @@ const EMPTY_STATE: ServiceTypeReportData = {
   radiologyTypes: 0,
 };
 
-const LAB_RADIOLOGY_SOURCE_TYPES = ["Lab", "Radiology", "Lab & Radiology"];
+const LAB_RADIOLOGY_SOURCE_TYPES = [
+  "Lab",
+  "Radiology",
+  "Lab & Radiology",
+  "Inpatient",
+];
 
 function sourceDepartment(sourceType: string): string {
   if (sourceType === "Lab") return "Lab";
   if (sourceType === "Radiology") return "Radiology";
   return "Lab & Radiology";
+}
+
+function itemDepartment(
+  sourceType: string,
+  category: string | null | undefined
+): string | null {
+  if (sourceType !== "Inpatient") return sourceDepartment(sourceType);
+  const normalised = (category ?? "").trim().toLowerCase();
+  if (normalised === "laboratory" || normalised === "lab") return "Lab";
+  if (normalised === "radiology") return "Radiology";
+  // Bed stay, medication, and other non-diagnostic items are excluded.
+  return null;
 }
 
 async function fetchServiceTypeReport(filters: GlobalFilters): Promise<ServiceTypeReportData> {
@@ -60,9 +77,11 @@ async function fetchServiceTypeReport(filters: GlobalFilters): Promise<ServiceTy
   const rows: ServiceTypeRow[] = [];
 
   for (const inv of toCamel(data) as any[]) {
-    const dept = sourceDepartment(inv.sourceType ?? "Lab & Radiology");
+    const sourceType = inv.sourceType ?? "Lab & Radiology";
     const items = inv.items || [];
     for (const item of items) {
+      const dept = itemDepartment(sourceType, item.category);
+      if (!dept) continue;
       const name = item.description?.trim();
       if (!name) continue;
       const amount = Number(item.total ?? 0);

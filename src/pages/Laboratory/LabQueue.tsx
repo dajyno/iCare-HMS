@@ -54,6 +54,7 @@ const LabQueue = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["lab-requests"] });
+      queryClient.invalidateQueries({ queryKey: ["inpatient-diagnostics"] });
     }
   });
 

@@ -183,7 +183,7 @@ const DispensingLog = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Dispensing Log</h1>
           <p className="text-sm text-slate-500">
-            Record of medications actually dispensed, starting from when the log was enabled.
+            Record of medications dispensed
           </p>
         </div>
         <Button

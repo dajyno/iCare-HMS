@@ -23,6 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import StatusBadge from "./StatusBadge";
 import { format } from "date-fns";
 import { supabase, toCamel } from "@/src/lib/supabase";
+import { isDiagnosticPaymentCleared } from "@/src/lib/inpatientDiagnostics";
 import { useGlobalSettings } from "@/src/context/GlobalSettingsContext";
 import { useAuth } from "../../context/AuthContext";
 import { toast } from "sonner";
@@ -87,6 +88,10 @@ const LabDetailView = ({
   const orders = siblingOrders ?? [order];
   const isCompleted = orders.every((o: any) => o?.status === "Completed");
   const isPaid = orders.every((o: any) => o?.paymentStatus === "Paid");
+  const isPaymentCleared = orders.every((o: any) => isDiagnosticPaymentCleared(o));
+  const hasInpatientOrder = orders.some(
+    (o: any) => !!(o?.admissionId || o?.admission_id)
+  );
   const [viewMode, setViewMode] = useState<"view" | "edit">(
     isCompleted ? "view" : "edit"
   );
@@ -190,6 +195,7 @@ const LabDetailView = ({
       await queryClient.invalidateQueries({ queryKey: ["batch-results"] });
       await queryClient.invalidateQueries({ queryKey: ["batch-orders"] });
       await queryClient.invalidateQueries({ queryKey: ["lab-result"] });
+      await queryClient.invalidateQueries({ queryKey: ["inpatient-diagnostics"] });
       toast.success("Results saved successfully.");
       onBack();
     },
@@ -204,6 +210,7 @@ const LabDetailView = ({
       await queryClient.invalidateQueries({ queryKey: ["batch-results"] });
       await queryClient.invalidateQueries({ queryKey: ["batch-orders"] });
       await queryClient.invalidateQueries({ queryKey: ["lab-result"] });
+      await queryClient.invalidateQueries({ queryKey: ["inpatient-diagnostics"] });
       toast.success("Results completed successfully.");
       onBack();
     },
@@ -228,6 +235,7 @@ const LabDetailView = ({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["batch-orders"] });
       queryClient.invalidateQueries({ queryKey: ["lab-requests"] });
+      queryClient.invalidateQueries({ queryKey: ["inpatient-diagnostics"] });
     },
     onError: (err) => {
       toast.error("Mark as collected failed: " + err.message);
@@ -355,6 +363,17 @@ const LabDetailView = ({
                 : `REQ-${order.id?.slice(-6).toUpperCase()}`}
             </span>
             <StatusBadge status={mapStatus(order?.status)} />
+            {hasInpatientOrder && (
+              <span
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                  isPaid
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : "border-sky-200 bg-sky-50 text-sky-700"
+                }`}
+              >
+                {isPaid ? "Paid" : "Billed at Discharge"}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -378,8 +397,8 @@ const LabDetailView = ({
                     variant="outline"
                     className="h-9 px-4 gap-1.5 text-xs font-semibold border-sky-200 text-sky-700 hover:border-sky-400 hover:bg-sky-50"
                     onClick={() => markCollectedMutation.mutate()}
-                    disabled={markCollectedMutation.isPending || !isPaid}
-                    title={!isPaid ? "Cannot collect samples until payment is confirmed" : undefined}
+                    disabled={markCollectedMutation.isPending || !isPaymentCleared}
+                    title={!isPaymentCleared ? "Cannot collect samples until payment is confirmed" : undefined}
                   >
                     <Syringe className="w-3.5 h-3.5" />
                     {markCollectedMutation.isPending ? "Collecting..." : "Mark as Collected"}
@@ -390,8 +409,8 @@ const LabDetailView = ({
                   variant="outline"
                   className="h-9 px-4 gap-1.5 text-xs font-semibold"
                   onClick={() => saveDraftMutation.mutate()}
-                  disabled={saveDraftMutation.isPending || !isPaid}
-                  title={!isPaid ? "Cannot save results until payment is confirmed" : undefined}
+                  disabled={saveDraftMutation.isPending || !isPaymentCleared}
+                  title={!isPaymentCleared ? "Cannot save results until payment is confirmed" : undefined}
                 >
                   <Save className="w-3.5 h-3.5" />
                   {saveDraftMutation.isPending ? "Saving..." : "Save Draft"}
@@ -400,8 +419,8 @@ const LabDetailView = ({
                   size="sm"
                   className="bg-emerald-600 hover:bg-emerald-700 text-white h-9 px-5 gap-2 font-semibold text-xs"
                   onClick={() => completeMutation.mutate()}
-                  disabled={completeMutation.isPending || !isPaid}
-                  title={!isPaid ? "Cannot complete until payment is confirmed" : undefined}
+                  disabled={completeMutation.isPending || !isPaymentCleared}
+                  title={!isPaymentCleared ? "Cannot complete until payment is confirmed" : undefined}
                 >
                   {completeMutation.isPending ? (
                     <span className="flex items-center gap-1.5">
@@ -420,13 +439,25 @@ const LabDetailView = ({
           </div>
         </div>
 
-      {!isPaid && (
+      {!isPaymentCleared && (
         <div className="flex items-center gap-3 px-5 py-3 rounded-xl border border-amber-200 bg-amber-50">
           <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
           <div>
             <p className="text-sm font-bold text-amber-800">UNPAID — Awaiting Payment</p>
             <p className="text-xs text-amber-700">
               Lab tests cannot be started until payment is confirmed by the billing department.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {hasInpatientOrder && !isPaid && (
+        <div className="flex items-center gap-3 px-5 py-3 rounded-xl border border-sky-200 bg-sky-50">
+          <DollarSign className="w-5 h-5 text-sky-600 shrink-0" />
+          <div>
+            <p className="text-sm font-bold text-sky-800">INPATIENT — Billed at Discharge</p>
+            <p className="text-xs text-sky-700">
+              Inpatient order — billed on the discharge invoice. Collection and result entry can proceed now.
             </p>
           </div>
         </div>

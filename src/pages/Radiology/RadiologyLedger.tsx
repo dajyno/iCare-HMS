@@ -29,17 +29,21 @@ import {
 } from "@/components/ui/table";
 import Pagination from "@/components/ui/pagination";
 import { getRowActivationProps } from "@/src/lib/rowActivation";
+import { getDiagnosticBatchPaymentLabel } from "@/src/lib/inpatientDiagnostics";
 import { format } from "date-fns";
 
 const PaymentBadge = ({ status }: { status: string }) => {
   const isPaid = status === "Paid";
+  const isDeferred = status === "Billed at Discharge";
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase ${
+    <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase ${
       isPaid
         ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-        : "bg-amber-50 text-amber-700 border border-amber-200"
+        : isDeferred
+          ? "bg-sky-50 text-sky-700 border border-sky-200"
+          : "bg-amber-50 text-amber-700 border border-amber-200"
     }`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${isPaid ? "bg-emerald-500" : "bg-amber-500"}`} />
+      <span className={`w-1.5 h-1.5 rounded-full ${isPaid ? "bg-emerald-500" : isDeferred ? "bg-sky-500" : "bg-amber-500"}`} />
       {status}
     </span>
   );
@@ -80,6 +84,7 @@ interface BatchRow {
   testTypes: string;
   status: string;
   paymentStatus: string;
+  isInpatient: boolean;
   requests: any[];
 }
 
@@ -109,7 +114,6 @@ const RadiologyLedger = ({
     }
     return Object.entries(groups).map(([batchId, batchReqs]) => {
       const first = batchReqs[0];
-      const allPaid = batchReqs.every((r: any) => r.paymentStatus === "Paid");
       const timestamp = first.createdAt ? new Date(first.createdAt).getTime() : 0;
       return {
         batchId,
@@ -121,7 +125,10 @@ const RadiologyLedger = ({
         patientName: `${first.patient?.firstName ?? ""} ${first.patient?.lastName ?? ""}`.trim() || "—",
         testTypes: batchReqs.map((r: any) => r.exam?.name ?? "—").join(", "),
         status: computeBatchStatus(batchReqs),
-        paymentStatus: allPaid ? "Paid" : "Unpaid",
+        paymentStatus: getDiagnosticBatchPaymentLabel(batchReqs),
+        isInpatient: batchReqs.some(
+          (r: any) => !!(r.admissionId || r.admission_id)
+        ),
         requests: batchReqs,
       };
     }).sort((a, b) => b.timestamp - a.timestamp);
@@ -151,7 +158,14 @@ const RadiologyLedger = ({
       columnHelper.accessor("testTypes", {
         header: "Test Type",
         cell: (info) => (
-          <span className="text-sm text-slate-700">{info.getValue()}</span>
+          <div className="flex max-w-[280px] flex-wrap items-center gap-1.5">
+            <span className="text-sm text-slate-700">{info.getValue()}</span>
+            {info.row.original.isInpatient && (
+              <span className="rounded-full border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-violet-700">
+                Inpatient
+              </span>
+            )}
+          </div>
         ),
       }),
       columnHelper.accessor("timestamp", {

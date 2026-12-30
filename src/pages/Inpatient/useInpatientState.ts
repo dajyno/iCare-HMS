@@ -1,9 +1,24 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { supabase, toCamel } from "@/src/lib/supabase";
 import { generateInvoiceNumber } from "@/src/lib/invoiceNumber";
 import { computeTotalWithVat } from "../Billing/billingTypes";
 import { useGlobalSettings } from "@/src/context/GlobalSettingsContext";
+import { useBranch, ALL_BRANCHES } from "@/src/context/BranchContext";
+import { adjustBranchMedicationStock } from "@/src/lib/branchStock";
 import { toast } from "sonner";
+import {
+  isUuid,
+  isMissingInpatientIntegrationError,
+  computeDaysAdmitted,
+  loadInpatientMedicationCharges,
+  dispenseInpatientDose,
+  attachInpatientDispensesToInvoice,
+} from "./inpatientPharmacy";
+import {
+  attachInpatientDiagnosticsToInvoice,
+  loadInpatientDiagnosticCharges,
+} from "@/src/lib/inpatientDiagnostics";
 import type {
   InpatientMasterState,
   ActiveAdmission,
@@ -33,11 +48,154 @@ function loadPersistedState(): InpatientMasterState {
   return INITIAL_STATE;
 }
 
-function computeDaysAdmitted(admissionDate: string, dischargeDate?: string): number {
-  const admitted = new Date(admissionDate);
-  const end = dischargeDate ? new Date(dischargeDate) : new Date();
-  const diff = end.getTime() - admitted.getTime();
-  return Math.max(1, Math.floor(diff / (1000 * 60 * 60 * 24)) + 1);
+const FALLBACK_DOCTOR_ID = "00000000-0000-0000-0000-000000000000";
+
+function prescriptionItemFields(med: MedicationSchedule) {
+  return {
+    medication_id: med.drugId,
+    dosage: `${med.quantity} dose${med.quantity === 1 ? "" : "s"}`,
+    frequency: med.frequency,
+    duration: "During admission",
+    instructions: "Inpatient MAR",
+    quantity: med.quantity,
+  };
+}
+
+/**
+ * Creates or updates the linked pharmacy prescription item for an inpatient
+ * MAR schedule. Returns null when the integration migration is unavailable or
+ * the sync fails, so the MAR can continue working gracefully.
+ */
+async function syncInpatientPrescriptionItem(
+  admissionId: string,
+  patientId: string,
+  scheduleId: string,
+  med: MedicationSchedule,
+  existingItemId?: string
+): Promise<string | null> {
+  if (
+    !isUuid(admissionId) ||
+    !isUuid(patientId) ||
+    !isUuid(scheduleId) ||
+    !isUuid(med.drugId)
+  ) {
+    return null;
+  }
+
+  const s = supabase as any;
+  try {
+    let prescriptionId: string | null = null;
+    const { data: existingRx, error: findRxError } = await s
+      .from("prescriptions")
+      .select("id")
+      .eq("admission_id", admissionId)
+      .maybeSingle();
+    if (findRxError) {
+      if (isMissingInpatientIntegrationError(findRxError)) return null;
+      console.warn("[meds] Failed to find linked inpatient prescription:", findRxError);
+      return null;
+    }
+    prescriptionId = existingRx?.id ?? null;
+
+    if (!prescriptionId) {
+      let doctorId: string = FALLBACK_DOCTOR_ID;
+      try {
+        const { data } = await supabase.auth.getUser();
+        if (data?.user?.id) doctorId = data.user.id;
+      } catch {
+        /* use fallback */
+      }
+      const { data: insertedRx, error: insertRxError } = await s
+        .from("prescriptions")
+        .insert({
+          patient_id: patientId,
+          doctor_id: doctorId,
+          // Inpatient orders are not paid upfront; billing happens on the
+          // discharge invoice. Keep the order pending until then.
+          status: "Pending",
+          admission_id: admissionId,
+        })
+        .select("id")
+        .single();
+      if (insertRxError || !insertedRx?.id) {
+        if (insertRxError && isMissingInpatientIntegrationError(insertRxError)) {
+          return null;
+        }
+        // Another concurrent sync may have created the admission prescription
+        // first (unique admission_id index); reuse it when present.
+        const { data: retryRx } = await s
+          .from("prescriptions")
+          .select("id")
+          .eq("admission_id", admissionId)
+          .maybeSingle();
+        if (!retryRx?.id) {
+          if (insertRxError) {
+            console.warn("[meds] Failed to create linked inpatient prescription:", insertRxError);
+          }
+          return null;
+        }
+        prescriptionId = retryRx.id;
+      } else {
+        prescriptionId = insertedRx.id;
+      }
+    }
+
+    let itemId = existingItemId ?? null;
+    if (!itemId) {
+      const { data: linkedItem, error: linkedItemError } = await s
+        .from("prescription_items")
+        .select("id")
+        .eq("inpatient_schedule_id", scheduleId)
+        .maybeSingle();
+      if (linkedItemError) {
+        if (isMissingInpatientIntegrationError(linkedItemError)) return null;
+        console.warn("[meds] Failed to look up linked prescription item:", linkedItemError);
+      } else if (linkedItem?.id) {
+        itemId = linkedItem.id;
+      }
+    }
+
+    if (itemId) {
+      const { error: updateItemError } = await s
+        .from("prescription_items")
+        .update(prescriptionItemFields(med))
+        .eq("id", itemId);
+      if (updateItemError) {
+        console.warn("[meds] Failed to update linked prescription item:", updateItemError);
+      }
+    } else {
+      const { data: insertedItem, error: insertItemError } = await s
+        .from("prescription_items")
+        .insert({
+          prescription_id: prescriptionId,
+          ...prescriptionItemFields(med),
+          inpatient_schedule_id: scheduleId,
+        })
+        .select("id")
+        .single();
+      if (insertItemError || !insertedItem?.id) {
+        if (insertItemError && !isMissingInpatientIntegrationError(insertItemError)) {
+          console.warn("[meds] Failed to create linked prescription item:", insertItemError);
+        }
+        return null;
+      }
+      itemId = insertedItem.id;
+    }
+
+    const { error: linkError } = await s
+      .from("inpatient_medication_schedules")
+      .update({ prescription_item_id: itemId })
+      .eq("id", scheduleId);
+    if (linkError && !isMissingInpatientIntegrationError(linkError)) {
+      console.warn("[meds] Failed to link schedule to prescription item:", linkError);
+    }
+    return itemId;
+  } catch (err) {
+    if (!isMissingInpatientIntegrationError(err)) {
+      console.warn("[meds] Prescription sync exception:", err);
+    }
+    return null;
+  }
 }
 
 async function getDefaultDepartmentId(): Promise<string | null> {
@@ -57,6 +215,8 @@ async function getDefaultDepartmentId(): Promise<string | null> {
 
 export function useInpatientState() {
   const { settings } = useGlobalSettings();
+  const queryClient = useQueryClient();
+  const { currentBranchId, branchSystemReady } = useBranch();
   const [state, setState] = useState<InpatientMasterState>(loadPersistedState);
   const [loading, setLoading] = useState(true);
   const [loadingWards, setLoadingWards] = useState(true);
@@ -69,6 +229,7 @@ export function useInpatientState() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const hasLoadedOnceRef = useRef(false);
   const realtimeRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const invoiceGenerationRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -263,6 +424,8 @@ export function useInpatientState() {
 
         const mapped = (data).map((a: any) => ({
           admissionId: a.id,
+          wardId: a.ward_id ?? undefined,
+          bedId: a.bed_id ?? undefined,
           wardCode: a.ward?.name ?? "Unknown",
           bedNo: a.bed?.bed_number ?? "Unknown",
           patient: {
@@ -380,6 +543,7 @@ export function useInpatientState() {
                 frequency: m.frequency,
                 assignedSlots: m.assigned_slots || [],
                 administrationLog: m.admin_log || [],
+                prescriptionItemId: m.prescription_item_id || undefined,
               });
             }
           }
@@ -576,6 +740,7 @@ export function useInpatientState() {
             frequency: m.frequency,
             assignedSlots: m.assigned_slots || [],
             administrationLog: m.admin_log || [],
+            prescriptionItemId: m.prescription_item_id || undefined,
           }));
         }
       })(),
@@ -776,6 +941,8 @@ export function useInpatientState() {
       // Build admission object for state
       const newAdmission: ActiveAdmission = {
         admissionId: newAdm.id,
+        wardId: wardData.id,
+        bedId: bedData.id,
         wardCode: payload.wardCode,
         bedNo: payload.bedNo,
         patient: { ...payload.patient, patientId: patientData.id },
@@ -792,12 +959,16 @@ export function useInpatientState() {
       setState((prev) => ({
         ...prev,
         activeAdmissions: [...prev.activeAdmissions, newAdmission],
-        wardConfiguration: prev.wardConfiguration.map((ward) => ({
-          ...ward,
-          beds: ward.beds.map((bed) =>
-            bed.bedCode === payload.bedNo ? { ...bed, status: "Occupied" as const } : bed
-          ),
-        })),
+        wardConfiguration: prev.wardConfiguration.map((ward) => {
+          if (ward.wardId && ward.wardId !== wardData.id) return ward;
+          if (!ward.wardId && ward.name !== payload.wardCode) return ward;
+          return {
+            ...ward,
+            beds: ward.beds.map((bed) =>
+              bed.bedCode === payload.bedNo ? { ...bed, status: "Occupied" as const } : bed
+            ),
+          };
+        }),
       }));
       setDiagnostic(null);
       return true;
@@ -871,8 +1042,19 @@ export function useInpatientState() {
   const assignMedication = useCallback(
     async (admissionId: string, med: MedicationSchedule) => {
       const dbId = await persistMedSchedule(admissionId, med);
+      let prescriptionItemId: string | undefined;
+      if (dbId) {
+        const admission = state.activeAdmissions.find((a) => a.admissionId === admissionId);
+        const linkedItemId = await syncInpatientPrescriptionItem(
+          admissionId,
+          admission?.patient.patientId || "",
+          dbId,
+          med
+        );
+        if (linkedItemId) prescriptionItemId = linkedItemId;
+      }
       const entry: MedicationSchedule = dbId
-        ? { ...med, scheduleEntryId: dbId }
+        ? { ...med, scheduleEntryId: dbId, prescriptionItemId }
         : { ...med, scheduleEntryId: med.scheduleEntryId || `med-${Date.now()}` };
 
       setState((prev) => ({
@@ -893,11 +1075,12 @@ export function useInpatientState() {
         ),
       }));
     },
-    [persistMedSchedule]
+    [persistMedSchedule, state.activeAdmissions]
   );
 
   const updateMedication = useCallback(
     async (admissionId: string, drugId: string, updated: MedicationSchedule) => {
+      let prescriptionItemId = updated.prescriptionItemId;
       if (updated.scheduleEntryId && !updated.scheduleEntryId.startsWith("med-")) {
         try {
           await s.from("inpatient_medication_schedules").update({
@@ -912,7 +1095,21 @@ export function useInpatientState() {
         } catch (e) {
           console.warn("[meds] DB update failed:", e);
         }
+
+        if (isUuid(updated.drugId)) {
+          const admission = state.activeAdmissions.find((a) => a.admissionId === admissionId);
+          const linkedItemId = await syncInpatientPrescriptionItem(
+            admissionId,
+            admission?.patient.patientId || "",
+            updated.scheduleEntryId,
+            updated,
+            updated.prescriptionItemId
+          );
+          if (linkedItemId) prescriptionItemId = linkedItemId;
+        }
       }
+
+      const nextUpdated: MedicationSchedule = { ...updated, prescriptionItemId };
 
       setState((prev) => ({
         ...prev,
@@ -922,7 +1119,7 @@ export function useInpatientState() {
                 ...a,
                 medicationSchedule: a.medicationSchedule.map((m) =>
                   m.scheduleEntryId === updated.scheduleEntryId || m.drugId === drugId
-                    ? updated
+                    ? nextUpdated
                     : m
                 ),
               }
@@ -930,83 +1127,307 @@ export function useInpatientState() {
         ),
       }));
     },
-    [s]
+    [s, state.activeAdmissions]
   );
 
   const removeMedication = useCallback(
     async (admissionId: string, drugId: string) => {
-      setState((prev) => {
-        const admission = prev.activeAdmissions.find((a) => a.admissionId === admissionId);
-        const target = admission?.medicationSchedule.find(
+      const admission = state.activeAdmissions.find((a) => a.admissionId === admissionId);
+      const targets =
+        admission?.medicationSchedule.filter(
           (m) => m.scheduleEntryId === drugId || m.drugId === drugId
-        );
-        if (target?.scheduleEntryId && !target.scheduleEntryId.startsWith("med-")) {
-          s.from("inpatient_medication_schedules").delete().eq("id", target.scheduleEntryId)
-            .then(({ error }: any) => {
-              if (error) console.warn("[meds] DB delete failed:", error);
-            });
+        ) ?? [];
+
+      setState((prev) => ({
+        ...prev,
+        activeAdmissions: prev.activeAdmissions.map((a) =>
+          a.admissionId === admissionId
+            ? {
+                ...a,
+                medicationSchedule: a.medicationSchedule.filter(
+                  (m) => m.scheduleEntryId !== drugId && m.drugId !== drugId
+                ),
+              }
+            : a
+        ),
+      }));
+
+      for (const target of targets) {
+        if (!target.scheduleEntryId || target.scheduleEntryId.startsWith("med-")) continue;
+
+        let prescriptionItemId =
+          target.prescriptionItemId && isUuid(target.prescriptionItemId)
+            ? target.prescriptionItemId
+            : undefined;
+        let prescriptionId: string | undefined;
+        let keepLinkedOrder = false;
+
+        if (!prescriptionItemId) {
+          try {
+            const { data: linkedItem, error: linkedError } = await s
+              .from("prescription_items")
+              .select("id, prescription_id")
+              .eq("inpatient_schedule_id", target.scheduleEntryId)
+              .maybeSingle();
+            if (linkedError) {
+              if (!isMissingInpatientIntegrationError(linkedError)) {
+                console.warn("[meds] Linked prescription item lookup failed:", linkedError);
+              }
+            } else if (linkedItem?.id) {
+              prescriptionItemId = linkedItem.id;
+              prescriptionId = linkedItem.prescription_id || undefined;
+            }
+          } catch (e) {
+            if (!isMissingInpatientIntegrationError(e)) {
+              console.warn("[meds] Linked prescription item lookup exception:", e);
+            }
+          }
         }
-        return {
-          ...prev,
-          activeAdmissions: prev.activeAdmissions.map((a) =>
-            a.admissionId === admissionId
-              ? {
-                  ...a,
-                  medicationSchedule: a.medicationSchedule.filter(
-                    (m) => m.scheduleEntryId !== drugId && m.drugId !== drugId
-                  ),
+
+        if (prescriptionItemId) {
+          try {
+            if (!prescriptionId) {
+              const { data: itemRow } = await s
+                .from("prescription_items")
+                .select("prescription_id")
+                .eq("id", prescriptionItemId)
+                .maybeSingle();
+              prescriptionId = itemRow?.prescription_id || undefined;
+            }
+
+            const { count: dispensedCount, error: dispensedError } = await s
+              .from("dispense_items")
+              .select("id", { count: "exact", head: true })
+              .eq("prescription_item_id", prescriptionItemId);
+            // If dispense history exists (or the check failed for an unexpected
+            // reason), keep the linked order item so audit history is preserved.
+            const hasDispensed = dispensedError
+              ? !isMissingInpatientIntegrationError(dispensedError)
+              : (dispensedCount ?? 0) > 0;
+
+            if (hasDispensed) {
+              keepLinkedOrder = true;
+            } else {
+              const { error: itemDeleteError } = await s
+                .from("prescription_items")
+                .delete()
+                .eq("id", prescriptionItemId);
+              if (itemDeleteError && !isMissingInpatientIntegrationError(itemDeleteError)) {
+                console.warn("[meds] Linked prescription item delete failed:", itemDeleteError);
+              }
+            }
+          } catch (e) {
+            if (!isMissingInpatientIntegrationError(e)) {
+              console.warn("[meds] Linked prescription item delete exception:", e);
+            }
+          }
+        }
+
+        try {
+          const { error: scheduleDeleteError } = await s
+            .from("inpatient_medication_schedules")
+            .delete()
+            .eq("id", target.scheduleEntryId);
+          if (scheduleDeleteError) {
+            console.warn("[meds] DB delete failed:", scheduleDeleteError);
+          }
+        } catch (e) {
+          console.warn("[meds] DB delete exception:", e);
+        }
+
+        if (prescriptionId && !keepLinkedOrder) {
+          try {
+            const { count } = await s
+              .from("prescription_items")
+              .select("id", { count: "exact", head: true })
+              .eq("prescription_id", prescriptionId);
+            if (count === 0) {
+              const { count: rxDispenseCount } = await s
+                .from("dispense_items")
+                .select("id", { count: "exact", head: true })
+                .eq("prescription_id", prescriptionId);
+              if ((rxDispenseCount ?? 0) === 0) {
+                // Delete the empty linked prescription so it leaves the pharmacy queue.
+                const { error: rxDeleteError } = await s
+                  .from("prescriptions")
+                  .delete()
+                  .eq("id", prescriptionId);
+                if (rxDeleteError) {
+                  console.warn("[meds] Linked prescription cleanup skipped:", rxDeleteError);
                 }
-              : a
-          ),
-        };
-      });
+              }
+            }
+          } catch {
+            /* ignore cleanup failure */
+          }
+        }
+      }
     },
-    [s]
+    [s, state.activeAdmissions]
   );
 
   const recordAdministration = useCallback(
-    async (admissionId: string, drugId: string, slot: string, status: "Administered" | "Missed" | "Skipped", note: string) => {
+    async (
+      admissionId: string,
+      drugId: string,
+      slot: string,
+      status: "Administered" | "Missed" | "Skipped",
+      note: string
+    ): Promise<{ success: boolean; error?: string }> => {
       const now = new Date().toISOString();
+      const admission = state.activeAdmissions.find((a) => a.admissionId === admissionId);
+      const target =
+        admission?.medicationSchedule.find(
+          (m) => m.scheduleEntryId && m.scheduleEntryId === drugId
+        ) ?? admission?.medicationSchedule.find((m) => m.drugId === drugId);
+      if (!admission || !target) {
+        return {
+          success: false,
+          error: "Medication schedule not found. Please reload and try again.",
+        };
+      }
 
-      setState((prev) => {
-        const admission = prev.activeAdmissions.find((a) => a.admissionId === admissionId);
-        const target = admission?.medicationSchedule.find((m) => m.drugId === drugId);
-        if (target?.scheduleEntryId && !target.scheduleEntryId.startsWith("med-")) {
-          const updatedLog = target.administrationLog.map((log) =>
-            log.slot === slot ? { ...log, status, loggedAt: now, note } : log
-          );
-          s.from("inpatient_medication_schedules").update({ admin_log: updatedLog })
-            .eq("id", target.scheduleEntryId)
-            .then(({ error }: any) => {
-              if (error) console.warn("[meds] Admin log DB update failed:", error);
-            });
+      let linkedItemId = target.prescriptionItemId;
+      let dispensedViaIntegration = false;
+
+      if (status === "Administered") {
+        const branchId = branchSystemReady
+          ? currentBranchId === ALL_BRANCHES
+            ? null
+            : currentBranchId
+          : null;
+        if (branchSystemReady && !branchId) {
+          const message = "Select a specific branch before administering medications.";
+          toast.error(message);
+          return { success: false, error: message };
         }
 
-        return {
-          ...prev,
-          activeAdmissions: prev.activeAdmissions.map((a) =>
-            a.admissionId === admissionId
-              ? {
-                  ...a,
-                  medicationSchedule: a.medicationSchedule.map((m) =>
-                    m.drugId === drugId
-                      ? {
-                          ...m,
-                          administrationLog: m.administrationLog.map((log) =>
-                            log.slot === slot
-                              ? { ...log, status, loggedAt: now, note }
-                              : log
-                          ),
-                        }
-                      : m
-                  ),
-                }
-              : a
-          ),
-        };
-      });
+        const quantity = Math.max(1, Number(target.quantity) || 1);
+
+        // Lazily link legacy MAR schedules to the pharmacy prescription when
+        // the integration schema is available.
+        if (
+          target.scheduleEntryId &&
+          !target.scheduleEntryId.startsWith("med-") &&
+          isUuid(target.scheduleEntryId) &&
+          (!linkedItemId || !isUuid(linkedItemId))
+        ) {
+          const syncedItemId = await syncInpatientPrescriptionItem(
+            admissionId,
+            admission.patient.patientId || "",
+            target.scheduleEntryId,
+            target,
+            linkedItemId
+          );
+          if (syncedItemId) linkedItemId = syncedItemId;
+        }
+
+        if (linkedItemId && isUuid(linkedItemId)) {
+          try {
+            await dispenseInpatientDose(
+              linkedItemId,
+              quantity,
+              branchId,
+              target.unitPrice
+            );
+            dispensedViaIntegration = true;
+          } catch (err: any) {
+            const message = isMissingInpatientIntegrationError(err)
+              ? "Inpatient pharmacy integration migration has not been applied. Apply it and try again."
+              : String(err?.message || err || "Failed to record dispensed dose");
+            toast.error(message);
+            return { success: false, error: message };
+          }
+        } else {
+          // Legacy fallback when the integration schema is unavailable: adjust
+          // stock directly, matching the previous MAR behaviour.
+          try {
+            await adjustBranchMedicationStock(
+              drugId,
+              -quantity,
+              branchId,
+              branchSystemReady
+            );
+          } catch (err: any) {
+            const message = String(
+              err?.message || err || "Failed to update medication stock"
+            );
+            toast.error(message);
+            return { success: false, error: message };
+          }
+        }
+      }
+
+      const updatedLog = target.administrationLog.map((log) =>
+        log.slot === slot ? { ...log, status, loggedAt: now, note } : log
+      );
+
+      if (target.scheduleEntryId && !target.scheduleEntryId.startsWith("med-")) {
+        try {
+          const payload: Record<string, any> = { admin_log: updatedLog };
+          if (linkedItemId) payload.prescription_item_id = linkedItemId;
+          let { error } = await s
+            .from("inpatient_medication_schedules")
+            .update(payload)
+            .eq("id", target.scheduleEntryId);
+          if (
+            error &&
+            payload.prescription_item_id &&
+            isMissingInpatientIntegrationError(error)
+          ) {
+            // Legacy schema without prescription_item_id: still persist the log.
+            ({ error } = await s
+              .from("inpatient_medication_schedules")
+              .update({ admin_log: updatedLog })
+              .eq("id", target.scheduleEntryId));
+          }
+          if (error) {
+            console.warn("[meds] Admin log DB update failed:", error);
+          }
+        } catch (e) {
+          console.warn("[meds] Admin log DB update exception:", e);
+        }
+      }
+
+      setState((prev) => ({
+        ...prev,
+        activeAdmissions: prev.activeAdmissions.map((a) =>
+          a.admissionId === admissionId
+            ? {
+                ...a,
+                medicationSchedule: a.medicationSchedule.map((m) => {
+                  const isTarget = target.scheduleEntryId
+                    ? m.scheduleEntryId === target.scheduleEntryId
+                    : m.drugId === drugId;
+                  return isTarget
+                    ? {
+                        ...m,
+                        administrationLog: m.administrationLog.map((log) =>
+                          log.slot === slot
+                            ? { ...log, status, loggedAt: now, note }
+                            : log
+                        ),
+                        prescriptionItemId: linkedItemId || m.prescriptionItemId,
+                      }
+                    : m;
+                }),
+              }
+            : a
+        ),
+      }));
+
+      if (dispensedViaIntegration) {
+        queryClient.invalidateQueries({ queryKey: ["pharmacy-prescriptions"] });
+        queryClient.invalidateQueries({ queryKey: ["pharmacy-inventory"] });
+        queryClient.invalidateQueries({ queryKey: ["dispensing-log"] });
+        toast.success("Dose administered and recorded in the dispensing log");
+      } else if (status === "Administered") {
+        queryClient.invalidateQueries({ queryKey: ["pharmacy-inventory"] });
+      }
+
+      return { success: true };
     },
-    [s]
+    [s, state.activeAdmissions, branchSystemReady, currentBranchId, queryClient]
   );
 
   const recordFluidEntry = useCallback(
@@ -1019,14 +1440,23 @@ export function useInpatientState() {
       };
 
       try {
-        const { error } = await s.from("inpatient_fluid_entries").insert({
-          admission_id: admissionId,
-          type,
-          source: entry.source,
-          volume: entry.volume,
-          recorded_at: now,
-        });
-        if (error) console.warn("[fluids] DB insert failed:", error);
+        const { data, error } = await s
+          .from("inpatient_fluid_entries")
+          .insert({
+            admission_id: admissionId,
+            type,
+            source: entry.source,
+            volume: entry.volume,
+            recorded_at: now,
+          })
+          .select("id")
+          .single();
+        if (error) {
+          console.warn("[fluids] DB insert failed:", error);
+        } else if (data?.id) {
+          // Use the persisted row id so the entry can be deleted later.
+          fluidEntry.itemId = data.id;
+        }
       } catch (e) {
         console.warn("[fluids] DB insert exception:", e);
       }
@@ -1049,6 +1479,69 @@ export function useInpatientState() {
     [s]
   );
 
+  const deleteFluidEntry = useCallback(
+    async (admissionId: string, type: "intake" | "output", itemId: string) => {
+      const admission = state.activeAdmissions.find((a) => a.admissionId === admissionId);
+      const removedEntry = admission?.fluidLedger[type].find((e) => e.itemId === itemId);
+
+      setState((prev) => ({
+        ...prev,
+        activeAdmissions: prev.activeAdmissions.map((a) =>
+          a.admissionId === admissionId
+            ? {
+                ...a,
+                fluidLedger: {
+                  ...a.fluidLedger,
+                  [type]: a.fluidLedger[type].filter((e) => e.itemId !== itemId),
+                },
+              }
+            : a
+        ),
+      }));
+
+      if (!isUuid(itemId)) return;
+
+      const restoreEntry = () => {
+        if (!removedEntry) return;
+        setState((prev) => ({
+          ...prev,
+          activeAdmissions: prev.activeAdmissions.map((a) =>
+            a.admissionId === admissionId &&
+            !a.fluidLedger[type].some((e) => e.itemId === itemId)
+              ? {
+                  ...a,
+                  fluidLedger: {
+                    ...a.fluidLedger,
+                    [type]: [...a.fluidLedger[type], removedEntry].sort(
+                      (x, y) =>
+                        new Date(x.timestamp).getTime() - new Date(y.timestamp).getTime()
+                    ),
+                  },
+                }
+              : a
+          ),
+        }));
+      };
+
+      try {
+        const { error } = await s
+          .from("inpatient_fluid_entries")
+          .delete()
+          .eq("id", itemId);
+        if (error) {
+          console.warn("[fluids] DB delete failed:", error);
+          toast.error("Could not remove the fluid entry. Please try again.");
+          restoreEntry();
+        }
+      } catch (e) {
+        console.warn("[fluids] DB delete exception:", e);
+        toast.error("Could not remove the fluid entry. Please try again.");
+        restoreEntry();
+      }
+    },
+    [s, state.activeAdmissions]
+  );
+
   const getBedPrice = useCallback(
     (wardCode: string, bedNo: string): number => {
       for (const ward of state.wardConfiguration) {
@@ -1067,67 +1560,173 @@ export function useInpatientState() {
       const s2 = supabase as any;
       const admission = state.activeAdmissions.find((a) => a.admissionId === admissionId);
       if (!admission) return null;
-
-      const bedStayDays = admission.admissionDate
-        ? Math.max(1, Math.floor((Date.now() - new Date(admission.admissionDate).getTime()) / (1000 * 60 * 60 * 24)) + 1)
-        : 1;
-      const bedRatePerDay = getBedPrice(admission.wardCode, admission.bedNo);
-      const bedStayCost = bedStayDays * bedRatePerDay;
-
-      const medsTotal = admission.medicationSchedule.reduce((sum, m) => {
-        const adminCount = m.administrationLog.filter(
-          (l) => l.status === "Administered"
-        ).length;
-        return sum + adminCount * (m.unitPrice || 150) * (m.quantity || 1);
-      }, 0);
-
-      const subtotal = bedStayCost + medsTotal || 0;
-
-      if (subtotal <= 0) return null;
-      const totalAmount = computeTotalWithVat(subtotal, settings.vatPercentage, settings.vatEnabled);
+      if (invoiceGenerationRef.current.has(admissionId)) return null;
+      invoiceGenerationRef.current.add(admissionId);
 
       try {
+        // If this admission already has an invoice, reuse it instead of
+        // creating a duplicate when the local state lost the reference.
+        if (admission.dischargeInvoiceId) {
+          const { data: existingById } = await s2
+            .from("invoices")
+            .select("invoice_number")
+            .eq("id", admission.dischargeInvoiceId)
+            .maybeSingle();
+          if (existingById?.invoice_number) {
+            return { invoiceNumber: existingById.invoice_number };
+          }
+        } else {
+          const { data: existingForAdmission, error: existingError } = await s2
+            .from("invoices")
+            .select("id, invoice_number, status")
+            .eq("admission_id", admissionId)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (existingForAdmission?.id) {
+            setState((prev) => ({
+              ...prev,
+              activeAdmissions: prev.activeAdmissions.map((a) =>
+                a.admissionId === admissionId
+                  ? {
+                      ...a,
+                      dischargeInvoiceId: existingForAdmission.id,
+                      dischargeInvoicePaid: existingForAdmission.status === "Paid",
+                    }
+                  : a
+              ),
+            }));
+            return { invoiceNumber: existingForAdmission.invoice_number };
+          }
+          if (existingError && !isMissingInpatientIntegrationError(existingError)) {
+            throw existingError;
+          }
+        }
+
+        const bedStayDays = computeDaysAdmitted(admission.admissionDate);
+        const bedRatePerDay = getBedPrice(admission.wardCode, admission.bedNo);
+        const bedStayCost = bedStayDays * bedRatePerDay;
+
+        // Bill exactly what was dispensed/administered (same source used by
+        // the discharge preview), falling back to the MAR log for legacy data.
+        const medicationCharges = await loadInpatientMedicationCharges(
+          admissionId,
+          admission.medicationSchedule
+        );
+        const medLines = medicationCharges.lines.filter(
+          (line) => line.quantity > 0 && line.total > 0
+        );
+        const medsTotal = medLines.reduce((sum, line) => sum + line.total, 0);
+
+        // Inpatient diagnostics are billed on the discharge invoice, and only
+        // once they have actually been performed. Pending orders must be
+        // completed or cancelled first so the invoice snapshot is final.
+        const diagnosticCharges = await loadInpatientDiagnosticCharges(admissionId);
+        if (diagnosticCharges.available && diagnosticCharges.pendingCount > 0) {
+          const count = diagnosticCharges.pendingCount;
+          toast.error(
+            `Cannot generate the discharge invoice while ${count} inpatient test${count === 1 ? " is" : "s are"} still pending. Complete or cancel ${count === 1 ? "it" : "them"} in the Tests tab first.`
+          );
+          return null;
+        }
+        const diagnosticLines = diagnosticCharges.lines.filter(
+          (line) => line.total > 0
+        );
+        const diagnosticsTotal = diagnosticLines.reduce(
+          (sum, line) => sum + line.total,
+          0
+        );
+
+        const subtotal = bedStayCost + medsTotal + diagnosticsTotal;
+        if (subtotal <= 0) {
+          toast.error("Nothing to bill for this admission yet.");
+          return null;
+        }
+        const totalAmount = computeTotalWithVat(
+          subtotal,
+          settings.vatPercentage,
+          settings.vatEnabled
+        );
+
         const invoiceNumber = await generateInvoiceNumber(supabase);
-        const { data: invoice, error: invError } = await s2
+        const invoicePayload: Record<string, any> = {
+          invoice_number: invoiceNumber,
+          patient_id: admission.patient.patientId,
+          total_amount: totalAmount,
+          amount_paid: 0,
+          balance: totalAmount,
+          status: "Unpaid",
+          source_type: "Inpatient",
+          admission_id: admissionId,
+        };
+
+        let { data: invoice, error: invError } = await s2
           .from("invoices")
-          .insert([{
-            invoice_number: invoiceNumber,
-            patient_id: admission.patient.patientId,
-            total_amount: totalAmount,
-            amount_paid: 0,
-            balance: totalAmount,
-            status: "Unpaid",
-            source_type: "Inpatient",
-          }])
-          .select()
+          .insert([invoicePayload])
+          .select("id")
           .single();
 
+        if (invError && isMissingInpatientIntegrationError(invError)) {
+          // Legacy schema without invoices.admission_id.
+          const { admission_id: _admissionId, ...legacyPayload } = invoicePayload;
+          const legacyResult = await s2
+            .from("invoices")
+            .insert([legacyPayload])
+            .select("id")
+            .single();
+          invoice = legacyResult.data;
+          invError = legacyResult.error;
+        }
+
         if (invError) throw invError;
+        if (!invoice?.id) throw new Error("Invoice was not returned by the database.");
 
-        if (invoice) {
-          const { error: itemsError } = await s2
-            .from("invoice_items")
-            .insert([
-              {
-                invoice_id: invoice.id,
-                description: `Bed Stay - ${admission.wardCode} ${admission.bedNo} (${bedStayDays} days @ ₦${bedRatePerDay}/day)`,
-                category: "Inpatient",
-                quantity: bedStayDays,
-                unit_price: bedRatePerDay,
-                total: bedStayCost,
-              },
-              {
-                invoice_id: invoice.id,
-                description: `Administered Medications (${admission.medicationSchedule.length} drugs)`,
-                category: "Inpatient",
-                quantity: 1,
-                unit_price: medsTotal,
-                total: medsTotal,
-              },
-            ]);
+        const invoiceItems = [
+          {
+            invoice_id: invoice.id,
+            description: `Bed Stay - ${admission.wardCode} ${admission.bedNo} (${bedStayDays} day${bedStayDays === 1 ? "" : "s"} @ ₦${bedRatePerDay.toLocaleString()}/day)`,
+            category: "Inpatient",
+            quantity: bedStayDays,
+            unit_price: bedRatePerDay,
+            total: bedStayCost,
+          },
+          ...medLines.map((line) => ({
+            invoice_id: invoice.id,
+            description: `Administered Medication - ${line.name} (${line.quantity} × ₦${Number(line.unitPrice).toLocaleString(undefined, { maximumFractionDigits: 2 })})`,
+            category: "Inpatient",
+            quantity: line.quantity,
+            unit_price: line.unitPrice,
+            total: line.total,
+          })),
+          ...diagnosticLines.map((line) => ({
+            invoice_id: invoice.id,
+            description: `${line.kind === "lab" ? "Laboratory Test" : "Radiology Examination"} - ${line.name}`,
+            category: line.kind === "lab" ? "Laboratory" : "Radiology",
+            quantity: 1,
+            unit_price: line.unitPrice,
+            total: line.total,
+          })),
+        ].filter((item) => item.total > 0);
 
+        if (invoiceItems.length > 0) {
+          const { error: itemsError } = await s2.from("invoice_items").insert(invoiceItems);
           if (itemsError) throw itemsError;
         }
+
+        if (medLines.length > 0) {
+          await attachInpatientDispensesToInvoice(admissionId, invoice.id);
+        }
+        if (diagnosticCharges.available && diagnosticCharges.performedCount > 0) {
+          await attachInpatientDiagnosticsToInvoice(admissionId, invoice.id);
+        }
+        queryClient.invalidateQueries({
+          queryKey: ["inpatient-diagnostics", admissionId],
+        });
+        queryClient.invalidateQueries({ queryKey: ["invoices"] });
+        queryClient.invalidateQueries({ queryKey: ["lab-requests"] });
+        queryClient.invalidateQueries({ queryKey: ["radiology-requests"] });
+        queryClient.invalidateQueries({ queryKey: ["patient-labs"] });
+        queryClient.invalidateQueries({ queryKey: ["patient-radiology-requests"] });
 
         // Store invoice ID on the admission in local state
         setState((prev) => ({
@@ -1140,12 +1739,21 @@ export function useInpatientState() {
         }));
 
         return { invoiceNumber };
-      } catch (err) {
+      } catch (err: any) {
         console.error("Failed to create discharge invoice:", err);
+        toast.error("Failed to generate discharge invoice: " + (err?.message || err));
         return null;
+      } finally {
+        invoiceGenerationRef.current.delete(admissionId);
       }
     },
-    [state.activeAdmissions, state.wardConfiguration, getBedPrice]
+    [
+      state.activeAdmissions,
+      getBedPrice,
+      settings.vatPercentage,
+      settings.vatEnabled,
+      queryClient,
+    ]
   );
 
   const authorizeDischarge = useCallback(
@@ -1155,30 +1763,67 @@ export function useInpatientState() {
       if (!admission) return;
 
       const now = new Date().toISOString();
+      const summaryText = dischargeSummary.trim();
       const updatedNotes = admission.clinicalNotes
-        ? `${admission.clinicalNotes}\n[${new Date().toLocaleString()}] Discharged: ${dischargeSummary}`
-        : `[${new Date().toLocaleString()}] Discharged: ${dischargeSummary}`;
+        ? `${admission.clinicalNotes}\n[${new Date().toLocaleString()}] Discharged: ${summaryText}`
+        : `[${new Date().toLocaleString()}] Discharged: ${summaryText}`;
+
+      // Resolve the exact bed row so we never release another ward's bed that
+      // happens to share the same bed number.
+      const configuredWardId = state.wardConfiguration.find(
+        (w) => w.name === admission.wardCode
+      )?.wardId;
+      let wardId = admission.wardId || configuredWardId || undefined;
+      let bedId = admission.bedId;
+
+      if (!bedId) {
+        try {
+          let bedQuery = s2
+            .from("beds")
+            .select("id, ward_id")
+            .eq("bed_number", admission.bedNo);
+          if (wardId) bedQuery = bedQuery.eq("ward_id", wardId);
+          const { data: bedRows } = await bedQuery;
+          const matches = ((bedRows || []) as any[]).filter(Boolean);
+          const match =
+            matches.find((b) => !wardId || b.ward_id === wardId) ||
+            (matches.length === 1 ? matches[0] : null);
+          if (match?.id) {
+            bedId = match.id;
+            wardId = wardId || match.ward_id || undefined;
+          }
+        } catch (e) {
+          console.warn("[discharge] Failed to resolve bed for discharge:", e);
+        }
+      }
 
       // Persist discharge to Supabase
       try {
-        await Promise.all([
+        const bedUpdate = bedId
+          ? s2.from("beds").update({ status: "Available" }).eq("id", bedId)
+          : s2
+              .from("beds")
+              .update({ status: "Available" })
+              .eq("bed_number", admission.bedNo);
+        const results = await Promise.all([
           s2.from("admissions").update({ status: "Discharged" }).eq("id", admissionId),
-          s2.from("beds")
-            .update({ status: "Available" })
-            .eq("bed_number", admission.bedNo),
+          bedUpdate,
           s2.from("discharges").insert({
             admission_id: admissionId,
             discharge_date: now,
-            summary: dischargeSummary,
+            summary: summaryText,
             status: "Completed",
           }),
-          updatedNotes
-            ? s2.from("inpatient_clinical_notes").upsert(
-                { admission_id: admissionId, content: updatedNotes, recorded_at: now },
-                { onConflict: "admission_id" }
-              )
-            : Promise.resolve(),
+          s2.from("inpatient_clinical_notes").upsert(
+            { admission_id: admissionId, content: updatedNotes, recorded_at: now },
+            { onConflict: "admission_id" }
+          ),
         ]);
+        for (const result of results) {
+          if (result?.error) {
+            console.warn("[discharge] DB persistence step failed:", result.error);
+          }
+        }
       } catch (err) {
         console.warn("[discharge] DB persistence failed:", err);
       }
@@ -1196,12 +1841,18 @@ export function useInpatientState() {
               }
             : a
         ),
-        wardConfiguration: prev.wardConfiguration.map((ward) => ({
-          ...ward,
-          beds: ward.beds.map((bed) =>
-            bed.bedCode === admission.bedNo ? { ...bed, status: "Available" as const } : bed
-          ),
-        })),
+        wardConfiguration: prev.wardConfiguration.map((ward) => {
+          if (wardId && ward.wardId !== wardId) return ward;
+          if (!wardId && ward.name !== admission.wardCode) return ward;
+          return {
+            ...ward,
+            beds: ward.beds.map((bed) =>
+              bed.bedCode === admission.bedNo
+                ? { ...bed, status: "Available" as const }
+                : bed
+            ),
+          };
+        }),
       }));
     },
     [state.activeAdmissions, state.wardConfiguration]
@@ -1304,15 +1955,23 @@ export function useInpatientState() {
   );
 
   const saveClinicalNotes = useCallback(
-    async (admissionId: string, notes: string) => {
+    async (
+      admissionId: string,
+      notes: string
+    ): Promise<{ success: boolean; error?: string }> => {
+      let errorMessage: string | undefined;
       try {
         const { error } = await s.from("inpatient_clinical_notes").upsert(
           { admission_id: admissionId, content: notes, recorded_at: new Date().toISOString() },
           { onConflict: "admission_id" }
         );
-        if (error) console.warn("[notes] DB upsert failed:", error);
-      } catch (e) {
+        if (error) {
+          console.warn("[notes] DB upsert failed:", error);
+          errorMessage = error.message || "Failed to save clinical notes.";
+        }
+      } catch (e: any) {
         console.warn("[notes] DB upsert exception:", e);
+        errorMessage = e?.message || "Failed to save clinical notes.";
       }
       setState((prev) => ({
         ...prev,
@@ -1320,6 +1979,7 @@ export function useInpatientState() {
           a.admissionId === admissionId ? { ...a, clinicalNotes: notes } : a
         ),
       }));
+      return errorMessage ? { success: false, error: errorMessage } : { success: true };
     },
     [s]
   );
@@ -1368,6 +2028,7 @@ export function useInpatientState() {
     removeMedication,
     recordAdministration,
     recordFluidEntry,
+    deleteFluidEntry,
     authorizeDischarge,
     generateDischargeInvoice,
     saveClinicalNotes,

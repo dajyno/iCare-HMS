@@ -19,9 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { useQueryClient } from "@tanstack/react-query";
-import { useBranch, ALL_BRANCHES } from "@/src/context/BranchContext";
-import { adjustBranchMedicationStock } from "@/src/lib/branchStock";
+import { useBranch } from "@/src/context/BranchContext";
 import type {
   ActiveAdmission,
   MedicationSchedule,
@@ -121,15 +119,15 @@ const MedicationMAR = ({
   searchMedications,
 }: {
   admission: ActiveAdmission;
-  onAssignMedication: (med: MedicationSchedule) => void;
-  onUpdateMedication: (drugId: string, med: MedicationSchedule) => void;
-  onRemoveMedication: (drugId: string) => void;
+  onAssignMedication: (med: MedicationSchedule) => Promise<void> | void;
+  onUpdateMedication: (drugId: string, med: MedicationSchedule) => Promise<void> | void;
+  onRemoveMedication: (drugId: string) => Promise<void> | void;
   onRecordAdministration: (
     drugId: string,
     slot: string,
     status: "Administered" | "Missed" | "Skipped",
     note: string
-  ) => void;
+  ) => Promise<{ success: boolean; error?: string } | void> | void;
   searchMedications: (query: string) => Promise<{ drugId: string; name: string; unitPrice: number }[]>;
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -153,8 +151,9 @@ const MedicationMAR = ({
     mode: "administer" | "miss";
   } | null>(null);
   const [verifyNote, setVerifyNote] = useState("");
-  const queryClient = useQueryClient();
-  const { currentBranchId, canWrite, branchSystemReady } = useBranch();
+  const [submittingVerify, setSubmittingVerify] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const { canWrite } = useBranch();
 
   const allSlots =
     freq === "Custom" ? customSlots : FREQ_PRESETS[freq]?.slots ?? [];
@@ -209,7 +208,7 @@ const MedicationMAR = ({
     setDrawerOpen(true);
   };
 
-  const handleSaveSchedule = () => {
+  const handleSaveSchedule = async () => {
     if (!selectedDrug || !freq || saving || !canWrite) return;
     setSaving(true);
     try {
@@ -230,19 +229,17 @@ const MedicationMAR = ({
         frequency: freq as MedicationSchedule["frequency"],
         assignedSlots: slots,
         administrationLog: slots.map((s) => {
-          if (editingDrugId === drugId) {
-            const existing = admission.medicationSchedule
-              .find((m) => m.drugId === drugId)
-              ?.administrationLog.find((l) => l.slot === s);
-            return existing ?? { slot: s, status: "Pending" as const, loggedAt: null, note: "" };
-          }
-          return { slot: s, status: "Pending" as const, loggedAt: null, note: "" };
+          const existing = existingEntry?.administrationLog.find(
+            (l) => l.slot === s
+          );
+          return existing ?? { slot: s, status: "Pending" as const, loggedAt: null, note: "" };
         }),
+        prescriptionItemId: existingEntry?.prescriptionItemId,
       };
-      if (editingDrugId) {
-        onUpdateMedication(editingDrugId, med);
+      if (existingEntry) {
+        await onUpdateMedication(existingEntry.scheduleEntryId || editingDrugId || drugId, med);
       } else {
-        onAssignMedication(med);
+        await onAssignMedication(med);
       }
       setDrawerOpen(false);
     } finally {
@@ -253,9 +250,9 @@ const MedicationMAR = ({
   const handleSingleClick = useCallback(
     (drugId: string, slot: string) => {
       if (!canWrite) return;
-      const med = admission.medicationSchedule.find(
-        (m) => m.drugId === drugId
-      );
+      const med =
+        admission.medicationSchedule.find((m) => m.scheduleEntryId === drugId) ??
+        admission.medicationSchedule.find((m) => m.drugId === drugId);
       const log = med?.administrationLog.find((l) => l.slot === slot);
       if (log?.status === "Administered") {
         // Already administered — single click does nothing, use double-click for missed/revert
@@ -264,6 +261,7 @@ const MedicationMAR = ({
       // Open confirmation dialog
       setVerifyDialog({ drugId, slot, mode: "administer" });
       setVerifyNote("");
+      setVerifyError(null);
     },
     [admission.medicationSchedule, canWrite]
   );
@@ -273,41 +271,41 @@ const MedicationMAR = ({
       if (!canWrite) return;
       setVerifyDialog({ drugId, slot, mode: "miss" });
       setVerifyNote("");
+      setVerifyError(null);
     },
     [canWrite]
   );
 
   const handleVerifySubmit = async () => {
-    if (!verifyDialog || !canWrite) return;
+    if (!verifyDialog || !canWrite || submittingVerify) return;
     const { drugId, slot, mode } = verifyDialog;
+    setSubmittingVerify(true);
+    setVerifyError(null);
 
-    if (mode === "administer") {
-      const med = admission.medicationSchedule.find((m) => m.drugId === drugId);
-      const doseQty = med?.quantity ?? 1;
-      try {
-        await adjustBranchMedicationStock(
-          drugId,
-          -doseQty,
-          currentBranchId === ALL_BRANCHES ? null : currentBranchId,
-          branchSystemReady
-        );
-        queryClient.invalidateQueries({ queryKey: ["pharmacy-inventory"] });
-      } catch (err) {
-        console.warn("Failed to decrement medication stock:", err);
+    try {
+      const result = await onRecordAdministration(
+        drugId,
+        slot,
+        mode === "administer" ? "Administered" : "Missed",
+        mode === "administer" ? "" : verifyNote.trim()
+      );
+      if (result && result.success === false) {
+        setVerifyError(result.error || "Failed to record medication administration.");
+        return;
       }
-      onRecordAdministration(drugId, slot, "Administered", "");
-    } else {
-      onRecordAdministration(drugId, slot, "Missed", verifyNote);
+      setVerifyDialog(null);
+      setVerifyNote("");
+    } catch (err: any) {
+      setVerifyError(err?.message || "Failed to record medication administration.");
+    } finally {
+      setSubmittingVerify(false);
     }
-
-    setVerifyDialog(null);
-    setVerifyNote("");
   };
 
   const handleDeleteMedication = useCallback(
-    (drugId: string) => {
+    (scheduleKey: string) => {
       if (!canWrite) return;
-      onRemoveMedication(drugId);
+      onRemoveMedication(scheduleKey);
     },
     [onRemoveMedication, canWrite]
   );
@@ -404,7 +402,7 @@ const MedicationMAR = ({
                           <AdministrationBlock
                             slot={slot}
                             log={log}
-                            drugId={med.drugId}
+                            drugId={med.scheduleEntryId || med.drugId}
                             assigned={assigned}
                             onSingleClick={handleSingleClick}
                             onDoubleClick={handleDoubleClick}
@@ -424,7 +422,9 @@ const MedicationMAR = ({
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => handleDeleteMedication(med.drugId)}
+                          onClick={() =>
+                            handleDeleteMedication(med.scheduleEntryId || med.drugId)
+                          }
                           disabled={!canWrite}
                           className="p-1 rounded hover:bg-red-50 text-slate-400 hover:text-red-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                           title={!canWrite ? "All Branches is a read-only overview." : "Delete medication"}
@@ -597,7 +597,7 @@ const MedicationMAR = ({
             <Button
               size="sm"
               disabled={!selectedDrug || !freq || saving}
-              onClick={handleSaveSchedule}
+              onClick={() => void handleSaveSchedule()}
               className="gap-1.5"
             >
               {saving ? (
@@ -613,7 +613,12 @@ const MedicationMAR = ({
 
       <Dialog
         open={!!verifyDialog}
-        onOpenChange={(o) => !o && setVerifyDialog(null)}
+        onOpenChange={(o) => {
+          if (!o && !submittingVerify) {
+            setVerifyDialog(null);
+            setVerifyError(null);
+          }
+        }}
       >
         <DialogContent className="sm:max-w-[400px]">
           <DialogHeader>
@@ -635,7 +640,7 @@ const MedicationMAR = ({
                 <strong>{verifyDialog.slot}</strong>.
               </p>
               <p className="text-xs text-slate-400">
-                This will record the dose as administered and decrement stock.
+                This will record the dose in the dispensing log and deduct it from branch stock.
               </p>
             </div>
           ) : (
@@ -659,18 +664,29 @@ const MedicationMAR = ({
               </div>
             </div>
           )}
+          {verifyError && (
+            <div className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">
+              <AlertTriangle className="mt-0.5 w-3.5 h-3.5 shrink-0" />
+              <span>{verifyError}</span>
+            </div>
+          )}
           <DialogFooter className="gap-2">
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setVerifyDialog(null)}
+              disabled={submittingVerify}
+              onClick={() => {
+                setVerifyDialog(null);
+                setVerifyError(null);
+              }}
             >
               Cancel
             </Button>
             <Button
               size="sm"
               disabled={
-                verifyDialog?.mode === "miss" && !verifyNote.trim()
+                submittingVerify ||
+                (verifyDialog?.mode === "miss" && !verifyNote.trim())
               }
               onClick={handleVerifySubmit}
               variant={
@@ -678,10 +694,18 @@ const MedicationMAR = ({
               }
               className="gap-1.5"
             >
-              <Check className="w-3.5 h-3.5" />
-              {verifyDialog?.mode === "administer"
-                ? "Confirm Administer"
-                : "Confirm Missed"}
+              {submittingVerify ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Check className="w-3.5 h-3.5" />
+              )}
+              {submittingVerify
+                ? verifyDialog?.mode === "administer"
+                  ? "Recording..."
+                  : "Saving..."
+                : verifyDialog?.mode === "administer"
+                  ? "Confirm Administer"
+                  : "Confirm Missed"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -12,6 +12,7 @@ import {
   Clock,
   Minus,
   Plus,
+  BedDouble,
 } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
@@ -96,11 +97,14 @@ const PrescriptionDetail = ({
   const [dispenseError, setDispenseError] = useState<string | null>(null);
   const [result, setResult] = useState<DispenseResult | null>(null);
 
+  const isInpatient = !!prescription.admissionId;
   const isPaid = prescription.orderStatus === "Paid";
   const isPartiallyCompleted = prescription.orderStatus === "Partially Completed";
   const isUnpaid = prescription.orderStatus === "Unpaid";
   const isCompleted = prescription.orderStatus === "All Completed";
-  const canDispense = (isPaid || isPartiallyCompleted) && !result;
+  // Inpatient orders are dispensed dose-by-dose from the MAR; dispensing here
+  // would bypass the admission workflow and double-count inventory.
+  const canDispense = !isInpatient && (isPaid || isPartiallyCompleted) && !result;
 
   const alreadyRecorded = prescription.items.some((item) => item.qtyDispensed > 0);
 
@@ -216,15 +220,23 @@ const PrescriptionDetail = ({
         </span>
       }
       badge={
-        <PrescriptionBadge
-          status={
-            result
-              ? result.remaining
-                ? "Partially Completed"
-                : "All Completed"
-              : prescription.orderStatus
-          }
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          {isInpatient && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-700">
+              <BedDouble className="h-3 w-3" />
+              Inpatient
+            </span>
+          )}
+          <PrescriptionBadge
+            status={
+              result
+                ? result.remaining
+                  ? "Partially Completed"
+                  : "All Completed"
+                : prescription.orderStatus
+            }
+          />
+        </div>
       }
     />
   );
@@ -265,6 +277,16 @@ const PrescriptionDetail = ({
       {header}
 
       <DetailDialogBody className="space-y-5">
+        {isInpatient && (
+          <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
+            <BedDouble className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              Inpatient medication — doses are administered and dispensed from the
+              Inpatient MAR and billed on the discharge invoice. This order is
+              read-only here so stock and the dispensing log stay in sync.
+            </span>
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
           <div className="flex min-w-0 items-center gap-2 text-sm text-slate-600">
             <Hash className="h-3.5 w-3.5 shrink-0 text-slate-400" />
@@ -320,7 +342,9 @@ const PrescriptionDetail = ({
             {prescription.items.map((item, i) => {
               const remaining =
                 item.qtyRemaining ?? Math.max(item.qtyPrescribed - item.qtyDispensed, 0);
-              const exhausted = remaining <= 0;
+              // Inpatient items are per-dose orders tracked in the MAR; they are
+              // never selected or dispensed from this dialog.
+              const exhausted = !isInpatient && remaining <= 0;
               const selectedQty = selectedByKey[itemKey(i, item.id)] ?? 0;
               const selected = selectedQty > 0;
               const selectable = canDispense && !exhausted;
@@ -426,7 +450,9 @@ const PrescriptionDetail = ({
                           <span className="font-medium text-slate-600">Route:</span> {item.route}
                         </span>
                         <span>
-                          <span className="font-medium text-slate-600">Qty:</span>{" "}
+                          <span className="font-medium text-slate-600">
+                            {isInpatient ? "Dose qty:" : "Qty:"}
+                          </span>{" "}
                           {item.qtyPrescribed}
                           {item.unitOfMeasurement ? ` ${item.unitOfMeasurement}` : ""}
                         </span>
@@ -435,18 +461,26 @@ const PrescriptionDetail = ({
                         <span className="font-mono tabular-nums text-slate-500">
                           Unit: ₦{item.unitPrice.toFixed(2)}
                         </span>
-                        {item.qtyDispensed > 0 && (
+                        {isInpatient ? (
                           <span className="font-mono tabular-nums text-emerald-600">
-                            Already dispensed: {item.qtyDispensed}
+                            Doses dispensed: {item.qtyDispensed}
                           </span>
+                        ) : (
+                          <>
+                            {item.qtyDispensed > 0 && (
+                              <span className="font-mono tabular-nums text-emerald-600">
+                                Already dispensed: {item.qtyDispensed}
+                              </span>
+                            )}
+                            <span
+                              className={`font-mono font-semibold tabular-nums ${
+                                exhausted ? "text-slate-400" : "text-sky-700"
+                              }`}
+                            >
+                              Remaining: {remaining}
+                            </span>
+                          </>
                         )}
-                        <span
-                          className={`font-mono font-semibold tabular-nums ${
-                            exhausted ? "text-slate-400" : "text-sky-700"
-                          }`}
-                        >
-                          Remaining: {remaining}
-                        </span>
                         {selected && (
                           <span className="font-mono font-semibold tabular-nums text-emerald-600">
                             Sub: ₦{(selectedQty * item.unitPrice).toFixed(2)}
@@ -527,11 +561,22 @@ const PrescriptionDetail = ({
             </span>
           </div>
         )}
-        {!canDispense && !isUnpaid && !isCompleted && (
-          <div className="flex items-start gap-2 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-500">
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>Payment must be completed before dispensing.</span>
+        {isInpatient ? (
+          <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            <BedDouble className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              Dispensing is handled through the Inpatient MAR for this admission.
+            </span>
           </div>
+        ) : (
+          !canDispense &&
+          !isUnpaid &&
+          !isCompleted && (
+            <div className="flex items-start gap-2 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-500">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>Payment must be completed before dispensing.</span>
+            </div>
+          )
         )}
         {isCompleted && (
           <div className="flex items-start gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700">

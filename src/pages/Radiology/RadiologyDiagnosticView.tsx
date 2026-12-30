@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "@/src/context/AuthContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase, toCamel } from "@/src/lib/supabase";
+import { isDiagnosticPaymentCleared } from "@/src/lib/inpatientDiagnostics";
 import { logAudit } from "@/src/lib/auditLogger";
 import { Dialog } from "@/components/ui/dialog";
 import {
@@ -59,6 +60,12 @@ const RadiologyDiagnosticView = ({
   const { settings } = useGlobalSettings();
   const { user } = useAuth();
   const isPaid = requests.every((r: any) => r.paymentStatus === "Paid");
+  const isPaymentCleared = requests.every((r: any) =>
+    isDiagnosticPaymentCleared(r)
+  );
+  const hasInpatientOrder = requests.some(
+    (r: any) => !!(r.admissionId || r.admission_id)
+  );
 
   const [findingsMap, setFindingsMap] = useState<Record<string, string>>({});
   const [conclusionMap, setConclusionMap] = useState<Record<string, string>>({});
@@ -143,6 +150,7 @@ const RadiologyDiagnosticView = ({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["radiology-requests"] });
       queryClient.invalidateQueries({ queryKey: ["radiology-results-batch"] });
+      queryClient.invalidateQueries({ queryKey: ["inpatient-diagnostics"] });
       onClose();
     },
     onError: (err) => {
@@ -189,6 +197,7 @@ const RadiologyDiagnosticView = ({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["radiology-requests"] });
       queryClient.invalidateQueries({ queryKey: ["radiology-results-batch"] });
+      queryClient.invalidateQueries({ queryKey: ["inpatient-diagnostics"] });
       requests.forEach((req) => logAudit("Completed radiology report", "RadiologyRequest", req.id));
       onClose();
     },
@@ -332,11 +341,26 @@ const RadiologyDiagnosticView = ({
               </span>
             </div>
           }
-          badge={<StatusBadge status={overallStatus} />}
+          badge={
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge status={overallStatus} />
+              {hasInpatientOrder && (
+                <span
+                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                    isPaid
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-sky-200 bg-sky-50 text-sky-700"
+                  }`}
+                >
+                  {isPaid ? "Paid" : "Billed at Discharge"}
+                </span>
+              )}
+            </div>
+          }
         />
 
         <DetailDialogBody className="space-y-4">
-          {!isPaid && (
+          {!isPaymentCleared && (
             <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5">
               <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-200">
                 <span className="text-xs font-bold text-amber-700">!</span>
@@ -345,6 +369,18 @@ const RadiologyDiagnosticView = ({
                 <p className="text-sm font-bold text-amber-800">UNPAID — Awaiting Payment</p>
                 <p className="mt-0.5 text-xs leading-relaxed text-amber-700">
                   Examination cannot be completed until payment is confirmed by the billing department.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {hasInpatientOrder && !isPaid && (
+            <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 p-3.5">
+              <DollarSign className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-sky-800">INPATIENT — Billed at Discharge</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-sky-700">
+                  Inpatient order — billed on the discharge invoice. Report entry and completion can proceed now.
                 </p>
               </div>
             </div>
@@ -474,8 +510,8 @@ const RadiologyDiagnosticView = ({
                 variant="outline"
                 className="h-10 w-full gap-1.5 px-4 text-xs font-semibold sm:w-auto"
                 onClick={handleSave}
-                disabled={saveMutation.isPending || !isPaid}
-                title={!isPaid ? "Cannot save results until payment is confirmed" : undefined}
+                disabled={saveMutation.isPending || !isPaymentCleared}
+                title={!isPaymentCleared ? "Cannot save results until payment is confirmed" : undefined}
               >
                 <Save className="h-3.5 w-3.5" />
                 {saveMutation.isPending ? "Saving..." : "Save Draft"}
@@ -484,8 +520,8 @@ const RadiologyDiagnosticView = ({
                 size="sm"
                 className="h-10 w-full gap-2 bg-emerald-600 px-5 text-xs font-semibold text-white hover:bg-emerald-700 sm:w-auto"
                 onClick={handleComplete}
-                disabled={completeMutation.isPending || !isPaid}
-                title={!isPaid ? "Cannot complete until payment is confirmed" : undefined}
+                disabled={completeMutation.isPending || !isPaymentCleared}
+                title={!isPaymentCleared ? "Cannot complete until payment is confirmed" : undefined}
               >
                 {completeMutation.isPending ? (
                   <span className="flex items-center gap-1.5">

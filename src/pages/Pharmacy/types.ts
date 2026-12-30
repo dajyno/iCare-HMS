@@ -1,4 +1,10 @@
-export type OrderStatus = "New Orders" | "Unpaid" | "Paid" | "Partially Completed" | "All Completed";
+export type OrderStatus =
+  | "New Orders"
+  | "Unpaid"
+  | "Paid"
+  | "Partially Completed"
+  | "All Completed"
+  | "Billed at Discharge";
 export type StockStatus = "In Stock" | "Low Stock" | "Out of Stock";
 
 export interface PharmacyPrescriptionItem {
@@ -33,6 +39,8 @@ export interface PharmacyPrescription {
   items: PharmacyPrescriptionItem[];
   invoiceId?: string;
   invoiceNumber?: string;
+  /** Set when the prescription originates from an inpatient admission. */
+  admissionId?: string;
 }
 
 export interface PharmacyInventoryItem {

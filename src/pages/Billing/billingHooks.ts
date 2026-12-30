@@ -298,7 +298,31 @@ async function processPaymentSideEffects(
     } catch {
       // Local fallback — not supported
     }
+
+    // Settle laboratory and radiology orders bundled into this inpatient
+    // discharge invoice. Only requests attached to this invoice are updated.
+    try {
+      await (supabase as any)
+        .from("lab_requests")
+        .update({ payment_status: "Paid" })
+        .eq("invoice_id", invoice.id);
+    } catch {
+      // Local fallback
+    }
+    try {
+      await (supabase as any)
+        .from("radiology_requests")
+        .update({ payment_status: "Paid" })
+        .eq("invoice_id", invoice.id);
+    } catch {
+      // Local fallback
+    }
     queryClient.invalidateQueries({ queryKey: ["admissions"] });
+    queryClient.invalidateQueries({ queryKey: ["lab-requests"] });
+    queryClient.invalidateQueries({ queryKey: ["radiology-requests"] });
+    queryClient.invalidateQueries({ queryKey: ["inpatient-diagnostics"] });
+    queryClient.invalidateQueries({ queryKey: ["patient-labs"] });
+    queryClient.invalidateQueries({ queryKey: ["patient-radiology-requests"] });
   }
 
   if (sourceType === "Lab" || sourceType === "Lab & Radiology") {

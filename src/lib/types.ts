@@ -202,6 +202,10 @@ export interface LabRequest {
   batch_id?: string | null;
   consultation_id?: string | null;
   consultationId?: string | null;
+  admission_id?: string | null;
+  admissionId?: string | null;
+  unit_price?: number | null;
+  unitPrice?: number | null;
   status: "Requested" | "SampleCollected" | "InProgress" | "AwaitingValidation" | "Completed" | "Cancelled";
   requested_by_name?: string | null;
   requestedByName?: string | null;
@@ -351,6 +355,10 @@ export interface RadiologyRequest {
   batch_id?: string | null;
   consultation_id?: string | null;
   consultationId?: string | null;
+  admission_id?: string | null;
+  admissionId?: string | null;
+  unit_price?: number | null;
+  unitPrice?: number | null;
   folder_no?: string | null;
   status: "Requested" | "InProgress" | "Completed" | "Cancelled";
   requested_by_id?: string | null;

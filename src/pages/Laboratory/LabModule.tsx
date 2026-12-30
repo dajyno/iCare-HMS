@@ -3,6 +3,11 @@ import { useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "motion/react";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { supabase, toCamel } from "@/src/lib/supabase";
+import {
+  getDiagnosticBatchPaymentLabel,
+  getDiagnosticPaymentLabel,
+  isDiagnosticIntegrationError,
+} from "@/src/lib/inpatientDiagnostics";
 import { useAuth } from "../../context/AuthContext";
 import { Plus, FolderEdit } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -79,7 +84,6 @@ const LabModule = () => {
         seen.add(key);
         const batch = groups.get(key)!;
         const anyAvail = batch.some((b: any) => b.status === "Requested");
-        const allPaid = batch.every((b: any) => b.paymentStatus === "Paid");
         const testNames = batch.map((b: any) => b.test?.name ?? "").filter(Boolean);
         const requestedAt = batch.reduce((earliest: string | null, b: any) => {
           if (!b.createdAt) return earliest;
@@ -100,7 +104,8 @@ const LabModule = () => {
           requestedAt,
           status: anyAvail ? "To Do" : mapStatus(batch[0]?.status),
           dbStatus: anyAvail ? "Requested" : batch[0]?.status,
-          paymentStatus: allPaid ? "Paid" : "Unpaid",
+          paymentStatus: getDiagnosticBatchPaymentLabel(batch),
+          isInpatient: batch.some((b: any) => !!(b.admissionId || b.admission_id)),
           raw: batch.length > 1 ? batch : batch[0],
           isBatch: batch.length > 1,
         });
@@ -117,7 +122,8 @@ const LabModule = () => {
           requestedAt: o.createdAt ?? null,
           status: mapStatus(o.status),
           dbStatus: o.status,
-          paymentStatus: o.paymentStatus ?? "Unpaid",
+          paymentStatus: getDiagnosticPaymentLabel(o),
+          isInpatient: !!(o.admissionId || o.admission_id),
           raw: o,
           isBatch: false,
         });
@@ -138,14 +144,21 @@ const LabModule = () => {
       const to = from + pageSize - 1;
       const q = debouncedSearch.toLowerCase();
 
-      const { data: lightData, error: lightError } = await supabase
-        .from("lab_requests")
-        .select(
-          q
-            ? "id, batch_id, consultation_id, status, payment_status, created_at, patient:patients(first_name, last_name), test:lab_tests(name)"
-            : "id, batch_id, consultation_id, created_at"
-        )
-        .order("created_at", { ascending: false });
+      const loadLightRequests = (includeAdmission: boolean) =>
+        supabase
+          .from("lab_requests")
+          .select(
+            q
+              ? `id, batch_id, consultation_id${includeAdmission ? ", admission_id" : ""}, status, payment_status, created_at, patient:patients(first_name, last_name), test:lab_tests(name)`
+              : "id, batch_id, consultation_id, created_at"
+          )
+          .order("created_at", { ascending: false });
+
+      let { data: lightData, error: lightError } = await loadLightRequests(true);
+      if (lightError && isDiagnosticIntegrationError(lightError)) {
+        // Legacy schema before the inpatient diagnostics migration.
+        ({ data: lightData, error: lightError } = await loadLightRequests(false));
+      }
 
       if (lightError) throw lightError;
 
@@ -166,6 +179,12 @@ const LabModule = () => {
           const displayStatus = mapStatus(item.status).toLowerCase();
           const dbStatus = (item.status ?? "").toLowerCase();
           const paymentStatus = (item.payment_status ?? "").toLowerCase();
+          const paymentLabel =
+            item.payment_status === "Paid"
+              ? "paid"
+              : (item as any).admission_id
+                ? "billed at discharge"
+                : "unpaid";
           const isGrouped = Boolean(item.batch_id || item.consultation_id);
           const orderCode = isGrouped
             ? `batch-${key.slice(-4).toLowerCase()}`
@@ -177,6 +196,7 @@ const LabModule = () => {
             displayStatus.includes(q) ||
             dbStatus.includes(q) ||
             paymentStatus.includes(q) ||
+            paymentLabel.includes(q) ||
             orderCode.includes(q)
           ) {
             matchingKeySet.add(key);
@@ -251,6 +271,7 @@ const LabModule = () => {
   const handleBack = () => {
     setSelectedOrder(null);
     queryClient.invalidateQueries({ queryKey: ["lab-requests"] });
+    queryClient.invalidateQueries({ queryKey: ["inpatient-diagnostics"] });
   };
 
   if (isLoading) {

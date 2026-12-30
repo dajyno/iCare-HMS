@@ -100,6 +100,7 @@ const RadiologyModule = () => {
     setDiagnosticOpen(false);
     setSelectedBatch(null);
     queryClient.invalidateQueries({ queryKey: ["radiology-requests"] });
+    queryClient.invalidateQueries({ queryKey: ["inpatient-diagnostics"] });
   };
 
   if (isLoading) {
