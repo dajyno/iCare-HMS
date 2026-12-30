@@ -16,13 +16,10 @@ import {
   Calculator,
   UserPlus,
   BarChart3,
-  Calendar,
-  Clock,
   ArrowRight,
   AlertCircle,
   MapPin,
   MessageSquare,
-  Building2,
   Lock,
 } from "lucide-react";
 import type { WardConfig } from "@/src/pages/Inpatient/inpatientTypes";
@@ -190,7 +187,6 @@ const Overview = () => {
   const navigate = useNavigate();
   const { hospital_slug } = useParams();
   const p = (path: string) => hospital_slug ? `/${hospital_slug}${path}` : path;
-  const [currentTime, setCurrentTime] = useState(new Date());
   const [admitModalOpen, setAdmitModalOpen] = useState(false);
   const [wardConfiguration, setWardConfiguration] = useState<WardConfig[]>([]);
   const [attendingDoctors, setAttendingDoctors] = useState<string[]>([]);
@@ -205,11 +201,6 @@ const Overview = () => {
     canWrite,
     loading: branchLoading,
   } = useBranch();
-
-  useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 60000);
-    return () => clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     if (!admitModalOpen) return;
@@ -355,10 +346,7 @@ const Overview = () => {
             <Skeleton className="h-7 w-64" />
             <Skeleton className="h-4 w-48" />
           </div>
-          <div className="mt-2 flex items-center gap-3 sm:mt-0">
-            <Skeleton className="h-4 w-32" />
-            <Skeleton className="h-4 w-20" />
-          </div>
+          <Skeleton className="mt-2 h-14 w-56 rounded-xl sm:mt-0" />
         </div>
         <div className="flex flex-col gap-6 lg:flex-row">
           <div className="flex-1 lg:w-3/4">
@@ -406,82 +394,51 @@ const Overview = () => {
     { icon: BarChart3, label: "Reports", metric: "Analytics & KPIs", href: "/reports", color: "text-slate-600", bg: "bg-slate-100" },
   ];
 
-  const dateStr = currentTime.toLocaleDateString("en-US", {
-    weekday: "short",
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-  const timeStr = currentTime.toLocaleTimeString("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       {/* Header */}
-      <div className="flex flex-col gap-3 border-b border-slate-200 pb-4">
-        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              {settings.hospitalName || "iCare Medical Center"}
-            </h1>
-            <div className="mt-0.5 flex items-center gap-1.5 text-sm text-slate-500">
-              <MapPin className="h-3.5 w-3.5" />
-              <span>{settings.hospitalAddress || "123 Healthcare Avenue, Medical District"}</span>
-            </div>
-          </div>
-          <div className="mt-2 flex items-center gap-3 text-sm sm:mt-0">
-            <div className="flex items-center gap-1.5 text-slate-600">
-              <Calendar className="h-4 w-4" />
-              <span className="font-medium">{dateStr}</span>
-            </div>
-            <div className="flex items-center gap-1.5 text-slate-600">
-              <Clock className="h-4 w-4" />
-              <span className="font-mono font-medium">{timeStr}</span>
-            </div>
+      <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            {settings.hospitalName || "iCare Medical Center"}
+          </h1>
+          <div className="mt-0.5 flex items-center gap-1.5 text-sm text-slate-500">
+            <MapPin className="h-3.5 w-3.5" />
+            <span>{settings.hospitalAddress || "123 Healthcare Avenue, Medical District"}</span>
           </div>
         </div>
 
         {branchSystemReady && !branchLoading && canViewBranchSwitcher && visibleBranches.length > 0 && (
-          <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <Building2 className="h-4 w-4 text-sky-600" />
-                <p className="text-sm font-semibold text-slate-800">Active branch</p>
-                {!canWrite && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-amber-200">
-                    <Lock className="h-3 w-3" /> Read only
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Switch branches here. Data across the app follows the selected branch.
-              </p>
+          <div className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:w-auto sm:min-w-[280px] lg:w-1/4">
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="active-branch-select" className="text-xs font-semibold text-slate-500">
+                Active branch
+              </label>
+              {!canWrite && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-amber-700 ring-1 ring-amber-200">
+                  <Lock className="h-2.5 w-2.5" /> Read only
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="Active branch"
-                value={currentBranchId}
-                onChange={(e) => setCurrentBranchId(e.target.value)}
-                className="h-9 min-w-[220px] rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100"
-              >
-                {canViewAllBranches && <option value={ALL_BRANCHES}>All Branches</option>}
-                {visibleBranches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>{branch.name}</option>
-                ))}
-              </select>
-            </div>
+            <select
+              id="active-branch-select"
+              aria-label="Active branch"
+              value={currentBranchId}
+              onChange={(e) => setCurrentBranchId(e.target.value)}
+              className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100"
+            >
+              {canViewAllBranches && <option value={ALL_BRANCHES}>All Branches</option>}
+              {visibleBranches.map((branch) => (
+                <option key={branch.id} value={branch.id}>{branch.name}</option>
+              ))}
+            </select>
           </div>
         )}
 
         {branchSystemReady && !branchLoading && singleAssignedBranch && (
-          <div className="flex flex-col gap-1 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2">
-              <Building2 className="h-4 w-4 text-sky-600" />
-              <p className="text-sm font-semibold text-slate-800">Assigned branch</p>
-            </div>
-            <p className="text-sm font-medium text-slate-700">{singleAssignedBranch.name}</p>
+          <div className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:w-auto sm:min-w-[280px] lg:w-1/4">
+            <p className="text-xs font-semibold text-slate-500">Assigned branch</p>
+            <p className="mt-1.5 truncate text-sm font-medium text-slate-700">{singleAssignedBranch.name}</p>
           </div>
         )}
       </div>

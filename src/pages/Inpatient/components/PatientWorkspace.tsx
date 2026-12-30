@@ -1,9 +1,10 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ClipboardList, Pill, Droplets, LogOut } from "lucide-react";
+import { ClipboardList, Pill, FlaskConical, Droplets, LogOut } from "lucide-react";
 import type { ActiveAdmission, VitalsRecord, FluidEntry, MedicationSchedule, WardConfig } from "../inpatientTypes";
 import PatientBanner from "./PatientBanner";
 import JournalVitalsFeed from "./JournalVitalsFeed";
 import MedicationMAR from "./MedicationMAR";
+import InpatientTests from "./InpatientTests";
 import FluidsTracking from "./FluidsTracking";
 import DischargeProcessing from "./DischargeProcessing";
 
@@ -13,22 +14,26 @@ interface PatientWorkspaceProps {
   onClose: () => void;
   onBack: () => void;
   onCommitVitals: (vitals: Omit<VitalsRecord, "timestamp">) => void;
-  onAssignMedication: (med: MedicationSchedule) => void;
-  onUpdateMedication: (drugId: string, med: MedicationSchedule) => void;
-  onRemoveMedication: (drugId: string) => void;
+  onAssignMedication: (med: MedicationSchedule) => Promise<void> | void;
+  onUpdateMedication: (drugId: string, med: MedicationSchedule) => Promise<void> | void;
+  onRemoveMedication: (drugId: string) => Promise<void> | void;
   onRecordAdministration: (
     drugId: string,
     slot: string,
     status: "Administered" | "Missed" | "Skipped",
     note: string
-  ) => void;
+  ) => Promise<{ success: boolean; error?: string } | void> | void;
   onRecordFluidEntry: (
     type: "intake" | "output",
     entry: Omit<FluidEntry, "itemId" | "timestamp">
-  ) => void;
-  onAuthorizeDischarge: (summary: string) => void;
+  ) => Promise<void> | void;
+  onDeleteFluidEntry: (
+    type: "intake" | "output",
+    itemId: string
+  ) => Promise<void> | void;
+  onAuthorizeDischarge: (summary: string) => Promise<void> | void;
   onGenerateInvoice: () => Promise<{ invoiceNumber: string } | null>;
-  onSaveClinicalNotes: (notes: string) => void;
+  onSaveClinicalNotes: (notes: string) => Promise<{ success: boolean; error?: string } | void> | void;
   onInvoicePaid: (admissionId: string) => void;
   onInvoiceRecovered: (admissionId: string, invoiceId: string, paid: boolean) => void;
   searchMedications: (query: string) => Promise<{ drugId: string; name: string; unitPrice: number }[]>;
@@ -49,6 +54,7 @@ const PatientWorkspace = ({
   onRemoveMedication,
   onRecordAdministration,
   onRecordFluidEntry,
+  onDeleteFluidEntry,
   onAuthorizeDischarge,
   onGenerateInvoice,
   onSaveClinicalNotes,
@@ -71,6 +77,10 @@ const PatientWorkspace = ({
             <TabsTrigger value="mar" className={tabTriggerClass}>
               <Pill className="h-3.5 w-3.5" />
               Medications
+            </TabsTrigger>
+            <TabsTrigger value="tests" className={tabTriggerClass}>
+              <FlaskConical className="h-3.5 w-3.5" />
+              Tests
             </TabsTrigger>
             <TabsTrigger value="fluids" className={tabTriggerClass}>
               <Droplets className="h-3.5 w-3.5" />
@@ -100,10 +110,15 @@ const PatientWorkspace = ({
             />
           </TabsContent>
 
+          <TabsContent value="tests" className="mt-0 min-w-0 pt-0">
+            <InpatientTests admission={admission} />
+          </TabsContent>
+
           <TabsContent value="fluids" className="mt-0 min-w-0 pt-0">
             <FluidsTracking
               admission={admission}
               onRecordFluidEntry={onRecordFluidEntry}
+              onDeleteFluidEntry={onDeleteFluidEntry}
               fluidBalance={fluidBalance}
             />
           </TabsContent>

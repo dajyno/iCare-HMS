@@ -37,6 +37,13 @@ const config: Record<OrderStatus, { label: string; text: string; bg: string; glo
     glow: "rgba(16,185,129,0.4)",
     pulse: false,
   },
+  "Billed at Discharge": {
+    label: "Billed at Discharge",
+    text: "text-violet-500",
+    bg: "bg-violet-500/8",
+    glow: "rgba(139,92,246,0.4)",
+    pulse: false,
+  },
 };
 
 const PrescriptionBadge = ({ status }: { status: OrderStatus }) => {

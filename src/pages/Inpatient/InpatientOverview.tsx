@@ -49,6 +49,7 @@ const InpatientOverview = () => {
     removeMedication,
     recordAdministration,
     recordFluidEntry,
+    deleteFluidEntry,
     authorizeDischarge,
     generateDischargeInvoice,
     saveClinicalNotes,
@@ -193,6 +194,9 @@ const InpatientOverview = () => {
               }
               onRecordFluidEntry={(type, entry) =>
                 recordFluidEntry(selectedPatient.admissionId, type, entry)
+              }
+              onDeleteFluidEntry={(type, itemId) =>
+                deleteFluidEntry(selectedPatient.admissionId, type, itemId)
               }
               onAuthorizeDischarge={(summary) =>
                 authorizeDischarge(selectedPatient.admissionId, summary)

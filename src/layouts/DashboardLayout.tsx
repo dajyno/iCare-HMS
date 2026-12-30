@@ -122,6 +122,13 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const p = (path: string) => hospital_slug ? `/${hospital_slug}${path}` : path;
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<any[]>([]);
+
+  const openPatient = (patientId: string) => {
+    if (!patientId) return;
+    navigate(p(`/patients/${patientId}`));
+    setSearchQuery("");
+    setSearchResults([]);
+  };
   const [searching, setSearching] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -435,52 +442,58 @@ const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </SheetContent>
             </Sheet>
 
-          <div className="flex items-center gap-3 sm:gap-6 flex-1 sm:flex-none sm:ml-auto">
-            <div className="relative flex-1 sm:flex-none" ref={searchRef}>
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 z-10" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Escape") { setSearchQuery(""); setSearchResults([]); (e.target as HTMLInputElement).blur(); } }}
-                placeholder="Search patients, reports..."
-                className="w-full sm:w-64 pl-9 pr-10 py-1.5 text-sm bg-slate-100 border-none rounded-full focus:ring-2 focus:ring-blue-400 transition-all outline-none"
-              />
-              {searchQuery.trim() && (
-                <button
-                  onClick={() => { setSearchQuery(""); setSearchResults([]); }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 z-10"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-              {searchQuery.trim() && (
-                <div className="absolute top-full mt-2 right-0 w-80 bg-white rounded-xl border border-slate-200 shadow-lg z-50 overflow-hidden" onClick={(e) => e.stopPropagation()}>
-                  {searching ? (
-                    <div className="p-4 text-center text-sm text-slate-400">Searching...</div>
-                  ) : searchResults.length === 0 ? (
-                    <div className="p-4 text-center text-sm text-slate-400">No results found</div>
-                  ) : (
-                    <div className="py-2">
-                      <div className="px-4 py-1 text-[10px] font-bold uppercase text-slate-400 tracking-wider">Patients</div>
-                      {searchResults.map((r: any) => (
-                        <button
-                          key={r.id}
-                          className="w-full px-4 py-2 text-left text-sm hover:bg-slate-50 flex items-center justify-between"
-                          onClick={() => { navigate(p("/patients")); setSearchQuery(""); setSearchResults([]); }}
-                        >
-                          <span className="font-medium text-slate-900">{r.first_name} {r.last_name}</span>
-                          <span className="text-xs text-slate-400 font-mono">{r.patient_id}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-            
+          <div className="relative flex-1 min-w-0 sm:max-w-xs" ref={searchRef}>
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 z-10" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") { setSearchQuery(""); setSearchResults([]); (e.target as HTMLInputElement).blur(); }
+                if (e.key === "Enter" && searchResults.length > 0) {
+                  e.preventDefault();
+                  openPatient(searchResults[0].id);
+                }
+              }}
+              placeholder="Search patients..."
+              className="w-full pl-9 pr-10 py-1.5 text-sm bg-slate-100 border-none rounded-full focus:ring-2 focus:ring-blue-400 transition-all outline-none"
+            />
+            {searchQuery.trim() && (
+              <button
+                onClick={() => { setSearchQuery(""); setSearchResults([]); }}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 z-10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+            {searchQuery.trim() && (
+              <div className="absolute top-full mt-2 left-0 w-80 max-w-[85vw] bg-white rounded-xl border border-slate-200 shadow-lg z-50 overflow-hidden" onClick={(e) => e.stopPropagation()}>
+                {searching ? (
+                  <div className="p-4 text-center text-sm text-slate-400">Searching...</div>
+                ) : searchResults.length === 0 ? (
+                  <div className="p-4 text-center text-sm text-slate-400">No results found</div>
+                ) : (
+                  <div className="py-2">
+                    <div className="px-4 py-1 text-[10px] font-bold uppercase text-slate-400 tracking-wider">Patients</div>
+                    {searchResults.map((r: any) => (
+                      <button
+                        key={r.id}
+                        className="w-full px-4 py-2 text-left text-sm hover:bg-slate-50 flex items-center justify-between"
+                        onClick={() => openPatient(r.id)}
+                      >
+                        <span className="font-medium text-slate-900">{r.first_name} {r.last_name}</span>
+                        <span className="text-xs text-slate-400 font-mono">{r.patient_id}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3 sm:gap-6 shrink-0">
             <NotificationBell />
-            <span className="hidden md:inline text-xs text-slate-500 font-mono whitespace-nowrap">
+            <span className="hidden md:inline text-xs text-slate-500 whitespace-nowrap">
               {currentTime.toLocaleDateString()} {currentTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
             </span>
           </div>

@@ -158,11 +158,23 @@ const PatientProfile = () => {
   const { data: prescriptions } = useQuery({
     queryKey: ["patient-rx", id],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("prescriptions")
-        .select("id, patient_id, doctor_id, consultation_id, date, status, items:prescription_items(id, prescription_id, medication_id, dosage, frequency, duration, instructions, quantity, medication:medications(name, strength))")
-        .eq("patient_id", id)
-        .order("date", { ascending: false });
+      const baseColumns =
+        "id, patient_id, doctor_id, consultation_id, date, status, items:prescription_items(id, prescription_id, medication_id, dosage, frequency, duration, instructions, quantity, medication:medications(name, strength))";
+      const fetchPrescriptions = (columns: string) =>
+        supabase
+          .from("prescriptions")
+          .select(columns)
+          .eq("patient_id", id)
+          .order("date", { ascending: false });
+
+      let { data, error } = await fetchPrescriptions(`admission_id, ${baseColumns}`);
+      if (
+        error &&
+        (/admission_id/i.test(error.message || "") || error.code === "42703" || error.code === "PGRST204")
+      ) {
+        // Legacy schema before the inpatient pharmacy integration migration.
+        ({ data, error } = await fetchPrescriptions(baseColumns));
+      }
       if (error) {
         console.error("Prescriptions query error:", error);
         throw error;
@@ -684,6 +696,8 @@ const PatientProfile = () => {
     ? radiologyRequestsData.map((rr: any) => ({
         id: rr.id,
         status: rr.status,
+        paymentStatus: rr.paymentStatus,
+        admissionId: rr.admissionId ?? rr.admission_id,
         createdAt: rr.createdAt,
         test: rr.exam ? { name: rr.exam.name, category: rr.exam.category?.name } : null,
         results: rr.result ? { resultValue: rr.result.findings, unit: "", interpretation: rr.result.conclusion } : null,
@@ -958,7 +972,21 @@ const PatientProfile = () => {
                   <div className="flex items-start justify-between">
                     <div>
                       <div className="flex items-center gap-2"><FlaskConical className="w-4 h-4 text-amber-500" /><span className="font-bold text-slate-900">{lr.test?.name || "Unknown Test"}</span></div>
-                      <Badge variant="outline" className="mt-2 text-[10px]">{lr.status}</Badge>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        <Badge variant="outline" className="text-[10px]">{lr.status}</Badge>
+                        {(lr.admissionId || lr.admission_id) && (
+                          <Badge
+                            variant="outline"
+                            className={`text-[10px] ${
+                              lr.paymentStatus === "Paid"
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                : "border-sky-200 bg-sky-50 text-sky-700"
+                            }`}
+                          >
+                            {lr.paymentStatus === "Paid" ? "Paid" : "Billed at Discharge"}
+                          </Badge>
+                        )}
+                      </div>
                     </div>
                     <span className="text-xs text-slate-400">{lr.createdAt ? new Date(lr.createdAt).toLocaleDateString() : ""}</span>
                   </div>
@@ -990,7 +1018,21 @@ const PatientProfile = () => {
                   <div className="flex items-start justify-between">
                     <div>
                       <div className="flex items-center gap-2"><Bone className="w-4 h-4 text-indigo-500" /><span className="font-bold text-slate-900">{lr.test?.name || "Unknown"}</span></div>
-                      <Badge variant="outline" className="mt-2 text-[10px]">{lr.status}</Badge>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        <Badge variant="outline" className="text-[10px]">{lr.status}</Badge>
+                        {(lr.admissionId || lr.admission_id) && (
+                          <Badge
+                            variant="outline"
+                            className={`text-[10px] ${
+                              lr.paymentStatus === "Paid"
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                : "border-sky-200 bg-sky-50 text-sky-700"
+                            }`}
+                          >
+                            {lr.paymentStatus === "Paid" ? "Paid" : "Billed at Discharge"}
+                          </Badge>
+                        )}
+                      </div>
                     </div>
                     <span className="text-xs text-slate-400">{lr.createdAt ? new Date(lr.createdAt).toLocaleDateString() : ""}</span>
                   </div>
@@ -1021,7 +1063,9 @@ const PatientProfile = () => {
                 <CardContent className="p-4">
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-2"><Pill className="w-4 h-4 text-emerald-500" /><span className="font-bold text-slate-900">Prescription</span></div>
-                    <Badge variant="outline" className="text-[10px]">{rx.status}</Badge>
+                    <Badge variant="outline" className="text-[10px]">
+                      {rx.admissionId ? "Billed at Discharge" : rx.status}
+                    </Badge>
                   </div>
                     <p className="text-xs text-slate-500 mt-1">{rx.date ? new Date(rx.date).toLocaleDateString() : ""}</p>
                   {Array.isArray(rx.items) && rx.items.length > 0 && (

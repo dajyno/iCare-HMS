@@ -31,6 +31,8 @@ export interface MedicationSchedule {
   frequency: "OD" | "BD" | "TDS" | "PRN" | "Custom";
   assignedSlots: string[];
   administrationLog: AdministrationLogEntry[];
+  /** Linked pharmacy prescription item when the integration migration is applied. */
+  prescriptionItemId?: string;
 }
 
 export interface FluidEntry {
@@ -47,6 +49,8 @@ export interface FluidLedger {
 
 export interface ActiveAdmission {
   admissionId: string;
+  wardId?: string;
+  bedId?: string;
   wardCode: string;
   bedNo: string;
   patient: Patient;

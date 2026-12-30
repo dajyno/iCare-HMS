@@ -80,7 +80,7 @@ const WardBoard = ({
         cell: (info) => (
           <div className="flex items-center gap-2">
             <Bed className="w-3.5 h-3.5 text-slate-400" />
-            <span className="font-mono text-sm font-medium text-slate-900">
+            <span className="text-sm font-medium text-slate-900">
               {info.getValue()}
             </span>
           </div>

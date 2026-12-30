@@ -22,6 +22,7 @@ const PRESCRIPTION_QUEUE_COLUMNS = [
   "doctor_id",
   "status",
   "date",
+  "admission_id",
   "patient:patients(id, patient_id, first_name, last_name, date_of_birth)",
 ].join(", ");
 
@@ -96,14 +97,29 @@ function isMissingDispenseLogError(error: any): boolean {
   );
 }
 
+function isMissingAdmissionColumnError(error: any): boolean {
+  const code = error?.code;
+  const message = String(error?.message || "");
+  return (
+    code === "PGRST204" ||
+    code === "42703" ||
+    (/admission_id/i.test(message) && /column|schema cache|could not find/i.test(message))
+  );
+}
+
 function toPharmacyPrescription(
   row: any,
   dispensedByItem: Record<string, number> = {}
 ): PharmacyPrescription {
   const p = row.patient ?? {};
   const inv = row.invoice ?? {};
-  const orderStatus = getOrderStatus(row.status);
   const itemRows = row.items ?? [];
+  const isInpatient = !!(row.admissionId ?? row.admission_id);
+  // Inpatient orders are administered through the MAR and billed only on the
+  // discharge invoice, so they are never "Paid" at the prescription stage.
+  const orderStatus: OrderStatus = isInpatient
+    ? "Billed at Discharge"
+    : getOrderStatus(row.status);
   const hasLoggedDispensing = itemRows.some(
     (item: any) => Number(dispensedByItem[item.id] ?? 0) > 0
   );
@@ -118,15 +134,17 @@ function toPharmacyPrescription(
     orderStatus,
     invoiceId: inv.id ?? undefined,
     invoiceNumber: inv.invoiceNumber ?? inv.invoice_number ?? undefined,
+    admissionId: isInpatient ? (row.admissionId ?? row.admission_id) : undefined,
     items: itemRows.map((item: any) => {
       const med = item.medication ?? {};
       const qtyPrescribed = Number(item.qtyPrescribed ?? item.quantity ?? 1);
-      const qtyDispensed = Math.min(
-        qtyPrescribed,
-        Math.max(0, Number(dispensedByItem[item.id] ?? 0))
-      );
-      const qtyRemaining =
-        orderStatus === "All Completed" && !hasLoggedDispensing
+      const cumulative = Math.max(0, Number(dispensedByItem[item.id] ?? 0));
+      const qtyDispensed = isInpatient
+        ? cumulative
+        : Math.min(qtyPrescribed, cumulative);
+      const qtyRemaining = isInpatient
+        ? 0
+        : orderStatus === "All Completed" && !hasLoggedDispensing
           ? 0
           : Math.max(qtyPrescribed - qtyDispensed, 0);
       return {
@@ -180,17 +198,21 @@ export function usePrescriptionQueue({
         if (patientIds.length === 0) return { prescriptions: [], total: 0 };
       }
 
-      let query = supabase
-        .from("prescriptions")
-        .select(PRESCRIPTION_QUEUE_COLUMNS, { count: "exact" });
+      const buildQuery = (columns: string) => {
+        let next = supabase
+          .from("prescriptions")
+          .select(columns, { count: "exact" });
+        if (patientIds) {
+          next = next.in("patient_id", patientIds);
+        }
+        return next.order("date", { ascending: false }).range(from, to);
+      };
 
-      if (patientIds) {
-        query = query.in("patient_id", patientIds);
+      let { data, error, count } = await buildQuery(PRESCRIPTION_QUEUE_COLUMNS);
+      if (error && isMissingAdmissionColumnError(error)) {
+        const legacyColumns = PRESCRIPTION_QUEUE_COLUMNS.replace("admission_id, ", "");
+        ({ data, error, count } = await buildQuery(legacyColumns));
       }
-
-      const { data, error, count } = await query
-        .order("date", { ascending: false })
-        .range(from, to);
       if (error) throw error;
       if (!data || !Array.isArray(data)) return { prescriptions: [], total: count || 0 };
       const rows = data as any[];

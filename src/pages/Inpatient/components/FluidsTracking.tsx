@@ -76,7 +76,7 @@ const AddFluidForm = ({
       : ["Urine Output", "Surgical Drain", "Emesis", "NG Output", "Stool"];
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
       <div className="flex flex-wrap gap-2">
         <div className="min-w-[140px] flex-1">
           <Input
@@ -111,6 +111,29 @@ const AddFluidForm = ({
           Save
         </Button>
       </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          Quick pick:
+        </span>
+        {suggestions.map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => setSource(s)}
+            aria-pressed={source === s}
+            className={cn(
+              "rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
+              source === s
+                ? type === "intake"
+                  ? "border-sky-400 bg-sky-100 text-sky-800"
+                  : "border-amber-400 bg-amber-100 text-amber-800"
+                : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+            )}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
     </div>
   );
 };
@@ -118,13 +141,18 @@ const AddFluidForm = ({
 const FluidsTracking = ({
   admission,
   onRecordFluidEntry,
+  onDeleteFluidEntry,
   fluidBalance,
 }: {
   admission: ActiveAdmission;
   onRecordFluidEntry: (
     type: "intake" | "output",
     entry: Omit<FluidEntry, "itemId" | "timestamp">
-  ) => void;
+  ) => void | Promise<void>;
+  onDeleteFluidEntry?: (
+    type: "intake" | "output",
+    itemId: string
+  ) => void | Promise<void>;
   fluidBalance: number;
 }) => {
   const totalIntake = useMemo(
@@ -167,7 +195,7 @@ const FluidsTracking = ({
                     <FluidCard
                       entry={entry}
                       type="intake"
-                      onRemove={() => {}}
+                      onRemove={() => onDeleteFluidEntry?.("intake", entry.itemId)}
                     />
                   </motion.div>
                 ))}
@@ -212,7 +240,7 @@ const FluidsTracking = ({
                     <FluidCard
                       entry={entry}
                       type="output"
-                      onRemove={() => {}}
+                      onRemove={() => onDeleteFluidEntry?.("output", entry.itemId)}
                     />
                   </motion.div>
                 ))}
